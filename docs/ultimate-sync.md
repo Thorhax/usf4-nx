@@ -35,11 +35,28 @@
 - `app/overrides.toml`: **untouched** (identical to `main`).
 - Remaining Katamari-specific files inside `app/src/renut_engine/gpu/d3d/hooks/` (non-device files `draw.cpp`, `resource.cpp`, `shader.cpp`, `state.cpp`) must be remapped to USF4's XDK `2.0.21256` addresses before compiling against `app/generated/`.
 
-## Next Steps (Phases 2–4, requires USF4 `.iso` / `Default.xex`)
+## Phase 2 Progress (with USF4 `Default.xex`, Title ID `434307FC`)
 
-1. Extract `Default.xex` and run `rexglue codegen` + base `tools/post_codegen.py` (generates `app/generated/card_reach.h`, store cards, vector/float passes, stack forwarding, global register liveness).
-2. Remap remaining hook addresses in `d3d/hooks/{draw,resource,shader,state}.cpp` from `git show main:...` and remove any leftover Katamari hook addresses (`tools/leftover_addresses.py`, `tools/tests/duplicate_hooks_test.py`).
+- Extracted `Default.xex` (`434307FC`, Media ID `7E76B603`, Version `0.0.0.5`, entry `0x82212AE0`, image size `0x00DD0000`) from `Ultra Street Fighter IV (World) (En,Ja,Fr,De,Es,It,Ko).iso`.
+- Fixed Clang 22 / libstdc++ 12 `constexpr std::u16string` `static_assert` in `sdk/src/kernel/xam/xam_info.cpp` and built host `rexglue` (`sdk/out/linux-amd64/rexglue`).
+- Ran `rexglue codegen` with `REXGLUE_DUMP_IMAGE=out/renut_image.bin` (305 files, 157 MB in `app/generated/default/`).
+- Fixed `tools/leaf_dead_stores.py` (optional `app/src/cpu/hot/hand.txt`) and `tools/post_codegen.py` (`game_xex()` now checks `app/usf4_manifest.toml` so `ro_constants` passes `--xex`).
+- Ran all **92 steps** of `tools/post_codegen.py --gen app/generated/default` (exit 0):
+  - `ro_constants`: 561 import records in `Default.xex` preserved (77 kernel import loads protected vs. no `--xex`).
+  - `indirect_calls`: 27,412 `bctrl` sites + 876 `bctr` tail calls.
+  - `loop_barriers`: 10,510 / 32,009 loop headers freed.
+  - `direct_calls`: 129,587 direct calls (393 hooked addresses respected).
+  - `dead_lr_stores`: 13,816 unread return-address writes removed.
+  - `guest_cas` (661), `guest_fences` (16 `sync`, 165 `lwsync`, 18 `eieio`), `flush_mode_flow` (6,401 proven), `vec_byteswap` (12,701), `float_loads` (16,152 + 524/257 any-mode), `loop_locals` (7,727 loops), `leaf_locals` (790 leaves), `inline_leaves` (6,070 tiny leaves → 3,440 inline copies), `store_cards` (155k+ cards, 121,811 stack stores + 1,286 unread-page stores left plain), `dot_merge` (293), `vec_unaligned_loads` (81), `vec_dcbz_zva` (82), `second_reads` (12,269).
+- Built host tools:
+  - `uam 1.1.0` (**patch 43**) → `out/deko3d_tools/dkp-uam-build/uam`
+  - `glslangValidator` → `out/glslang/StandAlone/glslangValidator`
+- Cleaned all 9 remaining active Katamari addresses in `app/src/renut_engine/gpu/d3d/hooks/{device,draw,resource}.cpp` (0 active leftover addresses remaining; `sub_824EFBC8`/`sub_824F0150` guarded with `#if 0`).
+- Verification: `tools/tests/duplicate_hooks_test.py` → `ok (98 files, 12 hooked functions, 0 pairs in files not built together)`.
+
+## Remaining Steps (Phases 3–4)
+
+1. Build host `spirv-cross` (`out/deko3d_tools/dkp-spirv-cross-build/spirv-cross`) and full PC/Switch NRO build (`USF4_RENUT_RENDERER=ON`).
+2. Extract full game assets if needed for shaders (`usf4_renut_shader_dump.py` / `extract_game_shaders.py`), regenerate `deko3d_glsl.bin` and DKSH v2 cache (`tools/deko3d_variant_cache.py` + `deko3d_dksh_dict.py`).
 3. Run `tools/natives_find.py` against `Default.xex` (XDK `2.0.21256`) and integrate qualifying natives (≤ 80 % cycles via `llvm-mca`).
-4. Rebuild `uam_tool` (patch 43), regenerate `deko3d_glsl.bin` and DKSH v2 cache (`tools/deko3d_variant_cache.py` + `deko3d_dksh_dict.py`).
-5. Update `app/CMakeLists.txt` / `app/cmake/sa2_renut_gpu.cmake` for the new third-party libraries (`cmaa2`, `smaa`, `lsfg-deko3d`, `spirv-cross`) and build PC + Switch NRO.
-6. Run verification suite (`renut_direct_verify`, `tt_*_verify`, `banjo_renut_store_cards_verify`) and console A/B (`renut_direct = true` vs `false`) at **stock clocks** (handheld & docked); configure dynamic resolution / FSR 3.1 default for handheld stock clocks.
+4. Run verification suite (`renut_direct_verify`, `tt_*_verify`, `banjo_renut_store_cards_verify`) and console A/B (`renut_direct = true` vs `false`) at **stock clocks** (handheld & docked); configure dynamic resolution / FSR 3.1 default for handheld stock clocks.

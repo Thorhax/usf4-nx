@@ -707,7 +707,7 @@ def main():
     # banjo-nx: its hand-written natives are listed in app/src/cpu/hot/hand.txt (the address first on each line).
     hand = os.path.join(ROOT, 'app', 'src', 'cpu', 'hot', 'hand.txt')
     natives = set(int(m.group(1), 16) for m in re.finditer(r'^([0-9A-Fa-f]{8})\b',
-                                                             open(hand, encoding='utf-8').read(), re.M))
+                                                             open(hand, encoding='utf-8').read(), re.M)) if os.path.exists(hand) else set()
     for nodes in parsed.values():
         for node in nodes:
             if node.call and not node.call[1] and node.call[0] in natives:

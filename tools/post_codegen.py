@@ -155,9 +155,14 @@ def game_xex():
     records into constants (not exact: Tekken 6 counted 478). Hardened: no manifest, no file_path in it, or no file
     there, and it is app/assets/default.xex, as before."""
     fallback = os.path.join(APP, 'assets', 'default.xex')
-    try:
-        manifest = open(os.path.join(APP, 'renut_manifest.toml'), encoding='utf-8').read()
-    except OSError:
+    manifest = None
+    for name in ('renut_manifest.toml', 'usf4_manifest.toml'):
+        try:
+            manifest = open(os.path.join(APP, name), encoding='utf-8').read()
+            break
+        except OSError:
+            continue
+    if manifest is None:
         return fallback
     m = re.search(r'^\s*file_path\s*=\s*"([^"]+)"', manifest, re.M)
     if not m:
