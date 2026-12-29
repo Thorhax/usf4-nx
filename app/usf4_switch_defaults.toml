@@ -63,3 +63,11 @@ usf4_deferred_slots_log2 = 12
 # thread's priority on core 0; 0 = 1-7k, worker 37 -> 33 % of a core, Status Monitor core 1 79-89 -> 56-66 %, 60 fps,
 # ring +0.4 ms per Swap (the wake at each publish). 64 = the previous behaviour.
 sa2_native_deferred_recording_naps = 0
+
+# Ultimate base (4ed568fb) stock-clock defaults (docs/render-thread-turn-offs.md):
+# Avoid a clock read + two atomics on every wrapped libnx kick/clean/yield/sleep call in player builds.
+switch_perf_count_calls = false
+# Note: USF4 draws ~143 draws/frame in fights (< 1,000). After building with Default.xex, A/B renut_direct = true vs
+# false on the console at stock clocks; if renut_direct = false is faster, set it here.
+# Also calibrate from real fight logs: banjo_renut_smaa_after_ps, sasrt_gpu_skip_inert_draws, banjo_renut_stream_redeem,
+# nier_resolve_level_readback, banjo_renut_tags_check.

@@ -106,20 +106,16 @@ add_library(sa2_renut_gpu OBJECT
     "${CMAKE_SOURCE_DIR}/src/renut_engine/gpu/banjo_renut_tuning.cpp"
     "${CMAKE_SOURCE_DIR}/src/renut_engine/gpu/banjo_renut_checks.cpp"
     "${CMAKE_SOURCE_DIR}/src/renut_engine/gpu/banjo_renut_record.cpp"
+    # renut_nx_ultimate_base (Port 2099): universal renderer optimizations, GPU round & host50 modules.
+    "${CMAKE_SOURCE_DIR}/src/renut_engine/gpu/ultimate.cpp"
+    "${CMAKE_SOURCE_DIR}/src/renut_engine/gpu/sasrt_gpu_round.cpp"
+    "${CMAKE_SOURCE_DIR}/src/renut_engine/gpu/ssasr_host50.cpp"
     # banjo-nx (2026-10-19, latency batch 3): the display's refresh for the frame limiter (it reads the presents' fences)
     "${CMAKE_SOURCE_DIR}/src/renut_engine/display_sync.cpp"
-    "${CMAKE_SOURCE_DIR}/src/renut_engine/perf/frame_stats.cpp"
-    # sa2-nx: banjo-nx's SDK and generated-code pieces the renderer uses (the frame latency probe from futari-nx, the
-    # store cards switched off), app-side here.
-    "${CMAKE_SOURCE_DIR}/src/renut_engine/sa2_compat/frame_latency.cpp"
-    "${CMAKE_SOURCE_DIR}/src/renut_engine/sa2_compat/sa2_compat.cpp"
-    # sa2-nx: the game's frames at its presentation interval (the console's vertical blank).
-    "${CMAKE_SOURCE_DIR}/src/renut_engine/gpu/sa2_renut_pacing.cpp")
+    "${CMAKE_SOURCE_DIR}/src/renut_engine/perf/frame_stats.cpp")
 target_include_directories(sa2_renut_gpu PRIVATE
     "${CMAKE_SOURCE_DIR}"
     "${CMAKE_SOURCE_DIR}/src"
-    # sa2-nx: banjo-nx's headers the renderer's tuning includes, answered by SA2's (cpu/banjo_enhancements.h, ...).
-    "${CMAKE_SOURCE_DIR}/src/renut_engine/sa2_compat"
     "${REXGLUE_ENTRYPOINT_INCLUDE_DIR}"
     # banjo_renut_tuning.cpp: the Switch thread helpers (threading_switch.h, through src/me/me_platform_compat.h).
     "${REXSDK_DIR}/src/core")

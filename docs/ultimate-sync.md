@@ -24,7 +24,7 @@
 | 1 | Maxwell smaller depth-target clipping fix (`render/draw.cpp`) | **Already built into base** (`DropUnusedDepthOn()` in `render/draw.cpp`). |
 | 2 | `Usf4InitializeHardwareDevice` (`sub_82201978`) + dynamic `VdGlobalDevice` (`0x820007F4`/`0x820007F8`) + `kGlobalQwordVa` (`0x82AB4D40`) | **Reapplied** in `app/src/renut_engine/gpu/d3d/hooks/device.cpp`. |
 | 3 | `Usf4EndTilingSegment_hook` (`sub_82204310`) + `usf4_single_tile` | **Reapplied** in `device.cpp` (`app/src/usf4_tiling.cpp` preserved). |
-| 4 | USF4 D3D hook addresses (`sub_821F*` / `sub_8264*` / `sub_821E*`) | **`device.cpp` updated**; remaining hook tables in `d3d/hooks/{draw,resource,shader,state}.cpp` pending retargeting & `duplicate_hooks_test.py` check once `app/generated/` is built. |
+| 4 | USF4 D3D hook addresses (`sub_821F*` / `sub_8264*` / `sub_821E*`) | **Completed across all 5 hook files** (`state.cpp`: 255, `draw.cpp`: 8, `resource.cpp`: 1, `shader.cpp`: 5, `device.cpp`: 15; **273 unique active hooks, 0 duplicates**; Katamari-only hooks parked as `BANJO_RENUT_UNHOOKED_HOOK`). |
 | 5 | `reblue-XenosRecomp` fixes (`FOG0`, missing interpolators → `TEXCOORDN`, constant-swizzle fetches) | **Already built into base** (`renut_interpolators.h`, `shader_recompiler.cpp` `readsFetch` / `printDstSwizzle01`). |
 | 6 | `usf4_button_icons` upload hook (`render/textures.cpp`) + static linear textures | **`usf4_button_icons` reapplied** in `render/textures.cpp` (lines 1678–1694). `usf4_renut_static_linear_textures` intentionally superseded by base **store cards** (`card_reach.h` / `tt_texture_page_hashes`). |
 | 7 | `usf4_late_input` / `NoteFrameLimiterSlack` (`backend/render_thread.{h,cpp}`) | **Reapplied** (`g_limiter_slack_us` + `NoteFrameLimiterSlack()`). |
