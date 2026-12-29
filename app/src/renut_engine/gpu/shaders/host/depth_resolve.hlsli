@@ -28,15 +28,28 @@ struct PSInput
     float2 uv : TEXCOORD0;
 };
 
+// sasrt-nx (2026-11-08, sasrt_gpu_depth_resolve_float_ps): 1 = the float only (depth_resolve_float_ps.hlsl), for the
+// resolves whose words nothing reads (banjo_renut_depth_words_lazy): no stencil load, no encode, one output.
+#ifndef DEPTH_RESOLVE_FLOAT_ONLY
+#define DEPTH_RESOLVE_FLOAT_ONLY 0
+#endif
+
 struct PSOutput
 {
     float depth : SV_Target0;
+#if !DEPTH_RESOLVE_FLOAT_ONLY
     float4 words : SV_Target1;
+#endif
 };
 
+// Port 1062 (clos2-nx, 2026-12-26; render/edram_depth_word.h is its CPU twin): the half is added only below 2^23. From
+// there on a float holds whole numbers only, so the sum rounded to the even neighbour: a depth of 1 (the sky, a cleared
+// pixel) gave 2^24, whose word is 0 (the nearest depth), and every second word was one step too far. A later pass that
+// draws these words back as its depth (sasrt_renut_depth_restore) was cut off at the horizon.
 uint EncodeUnorm24(float depth)
 {
-    return uint(saturate(depth) * 16777215.0 + 0.5);
+    const float scaled = saturate(depth) * 16777215.0;
+    return scaled < 8388608.0 ? uint(scaled + 0.5) : uint(scaled);
 }
 
 // 20e4: a 4-bit exponent (bias 15) above a 20-bit mantissa, covering [0, 2).
@@ -56,6 +69,15 @@ PSOutput main(PSInput input)
 {
     const int2 texel = int2(input.position.xy) + int2(g_Push.translate);
     const uint index = NonUniformResourceIndex(g_Push.textureIndex);
+#if DEPTH_RESOLVE_FLOAT_ONLY
+    PSOutput floatOnly;
+#if DEPTH_RESOLVE_MS
+    floatOnly.depth = g_Depth[index].Load(texel, 0);
+#else
+    floatOnly.depth = g_Depth[index].Load(int3(texel, 0));
+#endif
+    return floatOnly;
+#else
     uint stencil = 0;
 #if DEPTH_RESOLVE_MS
     const float depth = g_Depth[index].Load(texel, 0);
@@ -72,4 +94,5 @@ PSOutput main(PSInput input)
     output.depth = depth;
     output.words = float4(word & 0xFF, (word >> 8) & 0xFF, (word >> 16) & 0xFF, word >> 24) / 255.0;
     return output;
+#endif
 }

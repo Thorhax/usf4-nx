@@ -1,0 +1,6 @@
+# Read by Linux tools (bash, patch): LF whatever core.autocrlf says.
+*.sh text eol=lf
+*.patch text eol=lf
+*.S text eol=lf
+*.c text eol=lf
+*.cpp text eol=lf

@@ -56,7 +56,9 @@ target_compile_definitions(uamlib PRIVATE "PACKAGE_STRING=\"uam 1.1.0\"" DESKTOP
                                           NDEBUG)
 # banjo-nx: a Windows host (MinGW) has neither strchrnul (_GNU_SOURCE) nor posix_memalign; Mesa's own fallbacks
 # (util_strchrnul, _aligned_malloc) are used there.
-if(NOT CMAKE_SYSTEM_NAME STREQUAL "Windows")
+# Port 683 (prototype-nx, 2026-11-28): devkitPro's MSYS2 has no cmake in clang64, so tools/deko3d_build_tools.sh may configure
+# with usr/bin's, whose system name is MSYS (Cygwin-like): the same Windows C library underneath.
+if(NOT CMAKE_SYSTEM_NAME MATCHES "^(Windows|MSYS|CYGWIN)$")
   target_compile_definitions(uamlib PRIVATE _GNU_SOURCE HAVE_POSIX_MEMALIGN)
 endif()
 target_compile_options(uamlib PRIVATE -ffunction-sections -fdata-sections -w -O2

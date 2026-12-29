@@ -13,13 +13,21 @@
 #pragma GCC diagnostic ignored "-Wunused-parameter"
 
 #include <algorithm>
+#include <chrono>
+#include <cstring>
+#include <functional>
+#include <random>
+#include <thread>
 
+#include <rex/cvar.h>
+#include <rex/kernel/guest_random.h>
 #include <rex/kernel/xboxkrnl/private.h>
 #include <rex/logging.h>
 #include <rex/platform.h>
 #include <rex/hook.h>
 #include <rex/types.h>
 #include <rex/system/kernel_state.h>
+#include <rex/system/xmemory.h>  // port 1737: MarkExportWrite
 #include <rex/system/xtypes.h>
 
 #if REX_PLATFORM_WIN32
@@ -40,7 +48,43 @@ extern "C" {
 #include "aes_128/aes.h"
 }
 
+// Port 522 (lp3-nx, 2026-11-30): rex/kernel/guest_random.h.
+REXCVAR_DEFINE_BOOL(lp3_guest_random, true, "Kernel",
+                    "XNetRandom and XeCryptRandom give random bytes, as the console does (lp3-nx: the constant fills "
+                    "gave every GUID a game made the same value, and Unreal Engine 3's checkpoints, which keep actors "
+                    "by GUID, mixed them up on a reload). false: the constant fills (0xBB, 0xFD) as before. Read once")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
+namespace rex::kernel {
+
+bool GuestRandomOn() {
+  static const bool on = REXCVAR_GET(lp3_guest_random);
+  return on;
+}
+
+void FillGuestRandom(void *out, size_t n) {
+  thread_local GuestRandomState state;
+  thread_local bool seeded = false;
+  if (!seeded) {
+    uint64_t seed = uint64_t(std::chrono::steady_clock::now().time_since_epoch().count()) ^
+                    (uint64_t(std::hash<std::thread::id>{}(std::this_thread::get_id())) << 1) ^
+                    uint64_t(reinterpret_cast<uintptr_t>(&state));
+    try {  // a C library without a random device throws here: the clock, the thread and the address then
+      std::random_device device;
+      seed ^= (uint64_t(device()) << 32) ^ uint64_t(device());
+    } catch (...) {
+    }
+    GuestRandomSeed(state, seed);
+    seeded = true;
+  }
+  GuestRandomFill(state, static_cast<uint8_t *>(out), n);
+}
+
+}  // namespace rex::kernel
+
 namespace rex::kernel::xboxkrnl {
+
+using rex::memory::MarkExportWrite;  // port 1737: what fills a buffer of the game's marks its store cards (xmemory.h)
 
 typedef struct {
   uint8_t S[256];  // 0x0
@@ -78,6 +122,7 @@ void XeCryptRc4Ecb_entry(ppc_ptr_t<XECRYPT_RC4_STATE> rc4_ctx, mapped_void data,
     uint8_t b = rc4_ctx->S[(rc4_ctx->S[rc4_ctx->i] + rc4_ctx->S[rc4_ctx->j]) % 0x100];
     data[idx] = (uint8_t)(a ^ b);
   }
+  MarkExportWrite(data.host_address(), size);
 }
 
 void XeCryptRc4_entry(mapped_void key, u32 key_size, mapped_void data, u32 size) {
@@ -210,6 +255,7 @@ void XeCryptSha256Final_entry(ppc_ptr_t<XECRYPT_SHA256_STATE> sha_state, ppc_ptr
 void XeCryptBnQw_SwapDwQwLeBe_entry(ppc_ptr_t<uint64_t> qw_inp, ppc_ptr_t<uint64_t> qw_out,
                                     u32 size) {
   memory::copy_and_swap<uint64_t>(qw_out, qw_inp, size);
+  MarkExportWrite(qw_out.host_address(), size_t(size) * 8);
 }
 
 typedef struct {
@@ -327,7 +373,15 @@ u32 XeCryptBnDwLePkcs1Verify_entry(mapped_void hash, mapped_void sig, u32 size) 
 }
 
 void XeCryptRandom_entry(mapped_void buf, u32 buf_size) {
-  std::memset(buf, 0xFD, buf_size);
+  // Port 522 (lp3-nx, 2026-11-30; rex/kernel/guest_random.h): random bytes, as the console gives; the constant fill with
+  // lp3_guest_random off.
+  if (!buf || !buf_size)
+    return;
+  if (GuestRandomOn())
+    FillGuestRandom(static_cast<void *>(buf), buf_size);
+  else
+    std::memset(buf, 0xFD, buf_size);
+  MarkExportWrite(buf.host_address(), buf_size);
 }
 
 struct XECRYPT_DES_STATE {
@@ -363,6 +417,7 @@ void XeCryptDes3Ecb_entry(ppc_ptr_t<XECRYPT_DES3_STATE> state_ptr, mapped_u64 in
   } else {
     *out = des3.decrypt(*inp);
   }
+  MarkExportWrite(out.host_address(), 8);
 }
 
 void XeCryptDes3Cbc_entry(ppc_ptr_t<XECRYPT_DES3_STATE> state_ptr, mapped_u64 inp, u32 inp_size,
@@ -386,6 +441,7 @@ void XeCryptDes3Cbc_entry(ppc_ptr_t<XECRYPT_DES3_STATE> state_ptr, mapped_u64 in
   }
 
   *feed = last_block;
+  MarkExportWrite(out.host_address(), size_t(inp_size / 8) * 8);
 }
 
 struct XECRYPT_AES_STATE {
@@ -469,6 +525,7 @@ void XeCryptAesEcb_entry(ppc_ptr_t<XECRYPT_AES_STATE> state_ptr, mapped_void inp
   } else {
     aes_decrypt_128(keytab, inp_ptr, out_ptr);
   }
+  MarkExportWrite(out_ptr.host_address(), 16);
 }
 
 void XeCryptAesCbc_entry(ppc_ptr_t<XECRYPT_AES_STATE> state_ptr, mapped_void inp_ptr, u32 inp_size,
@@ -501,6 +558,7 @@ void XeCryptAesCbc_entry(ppc_ptr_t<XECRYPT_AES_STATE> state_ptr, mapped_void inp
       out += 16;
     }
   }
+  MarkExportWrite(out_ptr.host_address(), size_t(out - out_ptr.as<uint8_t*>()));  // (whole blocks)
 }
 
 void XeCryptHmacSha_entry(mapped_void key, u32 key_size_in, mapped_void inp_1, u32 inp_1_size,

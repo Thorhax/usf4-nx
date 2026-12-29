@@ -9,6 +9,7 @@
  *              See LICENSE file in the project root for full license text.
  */
 
+#include <rex/codegen/switch_selector.h>
 #include "builder_context.h"
 #include "helpers.h"
 
@@ -29,7 +30,7 @@ bool build_b(BuilderContext& ctx) {
 
   // Use graph to classify the target - handles thunks that branch to nearby functions
   // false = branch instruction (not a call), so own-base means loop back
-  auto kind = ctx.graph().classifyTarget(target, ctx.base, false);
+  auto kind = ctx.graph().classifyTarget(target, ctx.base, false, &ctx.fn);
 
   switch (kind) {
     case TargetKind::InternalLabel:
@@ -75,10 +76,19 @@ bool build_bl(BuilderContext& ctx) {
 
   // Use graph to classify the target
   // true = call instruction, so own-base means recursive call (not loop back)
-  auto kind = ctx.graph().classifyTarget(target, ctx.base, true);
+  auto kind = ctx.graph().classifyTarget(target, ctx.base, true, &ctx.fn);
+
+  // Port 1046 (Street12-NX F8, 2026-12-26): with elide_lr_stores this one call keeps its store. The export takes the calling module
+  // from the link register (sdk/src/kernel/xboxkrnl/xboxkrnl_modules.cpp) and puts the thunk of a kernel function in that module's
+  // table; it read whatever the register held last: another module's address, or none at all, and the call gave the game no function.
+  bool calleeReadsLr = false;
+  if (kind == TargetKind::Import || kind == TargetKind::Function) {
+    if (const auto* callTarget = ctx.findCallTarget(ctx.base))
+      calleeReadsLr = ctx.calleeName(*callTarget) == "__imp__XexGetProcedureAddress";
+  }
 
   // Always set LR (unless skipLr); a PIC `bl` to a local label reads the LR as data
-  emitLrStore(ctx, kind == TargetKind::InternalLabel);
+  emitLrStore(ctx, kind == TargetKind::InternalLabel || calleeReadsLr);
 
   switch (kind) {
     case TargetKind::InternalLabel:
@@ -135,7 +145,10 @@ bool build_bctr(BuilderContext& ctx) {
   }
 
   if (jt) {
-    ctx.println("\tswitch ({}.u32) {{", ctx.r(jt->indexRegister));
+    if (jt->selectorMask == kNoSelectorMask)  // port 802: [[switch_tables]] selector_mask
+      ctx.println("\tswitch ({}.u32) {{", ctx.r(jt->indexRegister));
+    else
+      ctx.println("\tswitch ({}.u32 & 0x{:08X}) {{", ctx.r(jt->indexRegister), jt->selectorMask);
 
     for (size_t i = 0; i < jt->targets.size(); i++) {
       ctx.println("\tcase {}:", i);
@@ -148,7 +161,7 @@ bool build_bctr(BuilderContext& ctx) {
         continue;
       }
 
-      auto kind = ctx.graph().classifyTarget(label, ctx.base, false);
+      auto kind = ctx.graph().classifyTarget(label, ctx.base, false, &ctx.fn);
       switch (kind) {
         case TargetKind::InternalLabel:
           ctx.println("\t\tgoto loc_{:X};", label);
@@ -160,7 +173,7 @@ bool build_bctr(BuilderContext& ctx) {
             if (targetFn->sharesRegisters())
               ctx.emit_call_sharing_registers(fmt::format("{}(ctx, base);", targetFn->name()),
                                               false, "\t\t");
-            else if (ctx.keepsNonArgumentsInCtx(*targetFn))
+            else if (ctx.keepsNonArgumentsInCtx(*targetFn) && ctx.localizeNonArguments())
               ctx.emit_call_handing_non_arguments(fmt::format("{}(ctx, base);", targetFn->name()),
                                                   false, "\t\t");
             else

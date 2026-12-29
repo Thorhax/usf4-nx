@@ -24,6 +24,7 @@
 #include <rex/codegen/binary_view.h>
 #include <rex/codegen/codegen.h>
 #include <rex/codegen/codegen_context.h>
+#include <rex/codegen/function_table_layout.h>  // port 690
 #include <rex/codegen/codegen_writer.h>
 #include <rex/codegen/config.h>
 #include <rex/codegen/output_stamp.h>
@@ -377,6 +378,50 @@ Result<void> ProjectRecompiler::Run(const ProjectRecompilerOptions& opts) {
     ctx.setHasDllModules(true);
 
     contexts.push_back({std::move(ctx), &targeted[i + 1], std::move(dll_display)});
+  }
+
+  // street12-nx (2026-11-28; the original Street12-NX's fifa-function-tables patch, made general): each module's dispatch
+  // table (two bytes per code byte plus the thunk reserve, FunctionDispatcher / Memory::InitializeFunctionTable) sits
+  // at its image end. When that range would run into another module's image (FIFA Street: default.xex ends at
+  // 0x821C0000 and its 2.3 MB table reaches fifadllzf.xex.dll's image at 0x82300000, so the game module could not
+  // load), the table goes after every image and every table that stays in place, 64 KB aligned. The address is written
+  // into the module's pch (REX_FUNCTION_TABLE_BASE, the fast lookup's base) and its PPCImageInfo
+  // (function_table_base), so the runtime allocates it there. A project whose tables fit changes nothing.
+  // Port 690: REXGLUE_FUNCTION_TABLE_MOVE=0 (environment of the generator run) leaves every table at its image end, as
+  // before (a project that overlaps then stops at the runtime's overlap check, as before); anything else moves.
+  const char* const table_move_env = std::getenv("REXGLUE_FUNCTION_TABLE_MOVE");
+  const bool table_move = !(table_move_env && table_move_env[0] == '0' && table_move_env[1] == 0);
+  if (table_move) {
+    constexpr uint32_t kThunkReserve = 0x10000;
+    std::vector<TableModule> layouts;  // rex/codegen/function_table_layout.h
+    for (auto& entry : contexts) {
+      uint32_t code_min = ~0u, code_max = 0;
+      for (const auto& section : entry.ctx.binary().sections()) {
+        if (!section.executable) continue;
+        code_min = std::min(code_min, section.baseAddress);
+        code_max = std::max(code_max, section.baseAddress + section.size);
+      }
+      const uint32_t code_size = code_max > code_min ? code_max - code_min : 0;
+      const uint32_t base = entry.ctx.binary().baseAddress();
+      // renut-ultimate (game-code idea 56 with port 690): the table the runtime allocates covers the whole checked range,
+      // code_size + the thunk reserve rounded up to 4 KB (FunctionDispatcher::DispatchCheckSize), twice it in bytes.
+      layouts.push_back({base, base + entry.ctx.binary().imageSize(),
+                         ((code_size + kThunkReserve + 0xFFFu) & ~0xFFFu) * 2});
+    }
+    const TablePlacement placed = PlaceFunctionTables(layouts);
+    if (placed.failed != SIZE_MAX) {
+      // Audit: a guess that can be wrong falls back to the old behaviour (every table at its image end; the runtime's
+      // overlap check still decides), not a generator error: the module may never be loaded together with the others.
+      REXLOG_WARN("No room to move the dispatch table of '{}' ({:X} bytes after {:08X}); every table stays at its image end",
+                  contexts[placed.failed].display_name, layouts[placed.failed].table_size, placed.failed_base);
+    } else {
+    for (size_t i = 0; i < layouts.size(); ++i) {
+      if (!placed.base[i]) continue;
+      contexts[i].ctx.setFunctionTableBase(placed.base[i]);
+      REXLOG_INFO("Dispatch table of '{}' at {:08X}+{:X}: its image end {:08X} would run into another module's image",
+                  contexts[i].display_name, placed.base[i], layouts[i].table_size, layouts[i].image_end);
+    }
+    }
   }
 
   skippedModules_.clear();

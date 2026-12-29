@@ -239,6 +239,11 @@ class KernelState {
   void UnregisterUserModule(UserModule* module);
   bool IsKernelModule(const std::string_view name);
   object_ref<XModule> GetModule(const std::string_view name, bool user_only = false);
+  // Port 1013: GetModule's two halves. The path a module name stands for (may look at the card: never call it with the
+  // global critical region held), and the loaded module of that name and path (no file access).
+  std::string ResolveModulePath(const std::string_view name);
+  object_ref<XModule> FindLoadedModule(const std::string_view name, const std::string_view path,
+                                       bool user_only = false);
 
   object_ref<XThread> LaunchModule(object_ref<UserModule> module);
   object_ref<XThread> PrepareModuleLaunch(object_ref<UserModule> module);
@@ -400,7 +405,17 @@ class KernelState {
 };
 
 // Global kernel state accessor (defined in kernel_state.cpp)
+#if defined(_WIN32)
 KernelState* kernel_state();
+#else
+// sa2-nx (third CPU round, 2026-10-12): one load, inline. It was an out-of-line call (378 call sites in the
+// runtime's Switch objects, 12,000 calls a second in SA2). On Windows it stays a function: the pointer lives in the
+// runtime DLL.
+extern KernelState* shared_kernel_state_;
+inline KernelState* kernel_state() {
+  return shared_kernel_state_;
+}
+#endif
 
 // Convenience accessor for kernel memory
 inline memory::Memory* kernel_memory() {

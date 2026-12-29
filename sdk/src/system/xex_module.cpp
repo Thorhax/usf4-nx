@@ -15,9 +15,41 @@
 #include "pe/pe_image.h"
 
 #include <algorithm>
-#include <unordered_map>
 
 #include <fmt/format.h>
+
+#include <rex/cvar.h>
+
+#if defined(__SWITCH__)
+// Port 395 (Gears-NX, 2026-11-27): libnx's AES-CBC and SHA-1 run on the CPU's ARMv8 crypto instructions.
+extern "C" {  // (switch.h's own wrapper: the headers alone have none)
+#include <switch/types.h>
+#include <switch/crypto/aes_cbc.h>
+#include <switch/crypto/sha1.h>
+}
+#endif
+
+// Port 395 (Gears-NX): the XEX's AES-CBC (zero IV) and its blocks' SHA-1 on the CPU's crypto instructions at the start
+// (a 4.7 MB XEX and its 2.3 MB patch decrypted and hashed at every start, a block at a time through table code before).
+// Checked once against the software forms on a fixed block; a mismatch (or this key false) keeps the software forms.
+REXCVAR_DEFINE_BOOL(switch_xex_hw_crypto, true, "Switch",
+                    "The XEX's AES-CBC and block SHA-1 on the CPU's crypto instructions (libnx), checked once against "
+                    "the software forms (Gears-NX). false: the software forms, as before. Switch only")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
+// Port 584 (upstream ReXGlue SDK v0.13.0 1ee4530, github.com/rexglue/rexglue-sdk, BSD-3-Clause): a title update's
+// delta lists, applied whole and checked first.
+REXCVAR_DEFINE_BOOL(xex_header_patch_whole_list, true, "Kernel",
+                    "Port 584 (upstream v0.13.0): a title update's header delta applies every entry of its list (up to "
+                    "the delta descriptor's size, never past the update's header). false: its first entry only, as "
+                    "before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(xex_delta_patch_bounds, true, "Kernel",
+                    "Port 584 (upstream v0.13.0): a title update's header and image deltas are checked first (each "
+                    "entry within its patch, its target and source within the header or image; the image move within "
+                    "the image; each block within the update's data); one out of range fails the update, logged, "
+                    "instead of writing past the buffer. false: unchecked, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 #include <rex/logging.h>
 #include <rex/math.h>
@@ -25,6 +57,7 @@
 #include <rex/runtime.h>
 #include <rex/system/export_resolver.h>
 #include <rex/system/flags.h>
+#include <rex/system/kernel_exact_rules.h>
 #include <rex/system/kernel_state.h>
 #include <rex/system/lzx.h>
 #include <rex/system/function_dispatcher.h>
@@ -37,14 +70,17 @@ static const uint8_t xe_xex2_retail_key[16] = {0x20, 0xB1, 0x85, 0xA5, 0x9D, 0x2
 static const uint8_t xe_xex2_devkit_key[16] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
                                                0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
 
-void aes_decrypt_buffer(const uint8_t* session_key, const uint8_t* input_buffer,
-                        const size_t input_size, uint8_t* output_buffer, const size_t output_size) {
-  uint32_t rk[4 * (MAXNR + 1)];
-  uint8_t ivec[16] = {0};
-  int32_t Nr = rijndaelKeySetupDec(rk, session_key, 128);
-  const uint8_t* ct = input_buffer;
-  uint8_t* pt = output_buffer;
-  for (size_t n = 0; n < input_size; n += 16, ct += 16, pt += 16) {
+// Port 1468 (host code round, 2026-12-27; idea 6667): these run a few times at the start and never again. One body each: they
+// were set into every caller (four times into ApplyPatch alone), and the loop over a buffer was written out twice.
+[[gnu::noinline]] void aes_decrypt_buffer_sw(const uint8_t* session_key, const uint8_t* input_buffer,
+                                             const size_t input_size, uint8_t* output_buffer, const size_t output_size);
+[[gnu::noinline]] void aes_decrypt_buffer(const uint8_t* session_key, const uint8_t* input_buffer,
+                                          const size_t input_size, uint8_t* output_buffer, const size_t output_size);
+
+// AES-128 CBC over `size` bytes (whole blocks of 16 are read and written), going on from `ivec`.
+[[gnu::noinline]] static void AesCbcDecrypt(const uint32_t* rk, int32_t Nr, uint8_t* ivec, const uint8_t* ct, uint8_t* pt,
+                                            size_t size) {
+  for (size_t n = 0; n < size; n += 16, ct += 16, pt += 16) {
     // Decrypt 16 uint8_ts from input -> output.
     rijndaelDecrypt(rk, Nr, ct, pt);
     for (size_t i = 0; i < 16; i++) {
@@ -54,6 +90,56 @@ void aes_decrypt_buffer(const uint8_t* session_key, const uint8_t* input_buffer,
       ivec[i] = ct[i];
     }
   }
+}
+
+#if defined(__SWITCH__)
+// Port 395: whether libnx's AES-CBC and SHA-1 give the software forms' bytes, on a fixed 64-byte block (once).
+bool HwCryptoChecked() {
+  static const bool ok = [] {
+    if (!REXCVAR_GET(switch_xex_hw_crypto)) return false;
+    uint8_t key[16], input[64], hw[64], sw[64];
+    for (int i = 0; i < 16; ++i) key[i] = uint8_t(i * 17 + 3);
+    for (int i = 0; i < 64; ++i) input[i] = uint8_t(i * 29 + 11);
+    static const uint8_t zero_iv[16] = {};
+    Aes128CbcContext ctx;
+    aes128CbcContextCreate(&ctx, key, zero_iv, false);
+    const size_t done = aes128CbcDecrypt(&ctx, hw, input, sizeof(input));
+    aes_decrypt_buffer_sw(key, input, sizeof(input), sw, sizeof(sw));
+    uint8_t hash_hw[0x14], hash_sw[0x14];
+    sha1CalculateHash(hash_hw, input, sizeof(input));
+    sha1::SHA1 s;
+    s.processBytes(input, sizeof(input));
+    s.finalize(hash_sw);
+    const bool same = done == sizeof(input) && std::memcmp(hw, sw, sizeof(hw)) == 0 &&
+                      std::memcmp(hash_hw, hash_sw, sizeof(hash_hw)) == 0;
+    REXLOG_INFO("[xex] switch_xex_hw_crypto: the CPU's AES / SHA-1 {}", same ? "checked, used" : "DIFFER: not used");
+    return same;
+  }();
+  return ok;
+}
+#endif
+
+void aes_decrypt_buffer(const uint8_t* session_key, const uint8_t* input_buffer,
+                        const size_t input_size, uint8_t* output_buffer, const size_t output_size) {
+#if defined(__SWITCH__)
+  // Port 395 (Gears-NX): the same CBC with a zero IV on the CPU's AES instructions (not in place: the software form
+  // takes that).
+  if (input_size % 16 == 0 && input_buffer != output_buffer && output_size >= input_size && HwCryptoChecked()) {
+    static const uint8_t zero_iv[16] = {};
+    Aes128CbcContext ctx;
+    aes128CbcContextCreate(&ctx, session_key, zero_iv, false);
+    if (aes128CbcDecrypt(&ctx, output_buffer, input_buffer, input_size) == input_size) return;
+  }
+#endif
+  aes_decrypt_buffer_sw(session_key, input_buffer, input_size, output_buffer, output_size);
+}
+
+void aes_decrypt_buffer_sw(const uint8_t* session_key, const uint8_t* input_buffer, const size_t input_size,
+                           uint8_t* output_buffer, const size_t output_size) {
+  uint32_t rk[4 * (MAXNR + 1)];
+  uint8_t ivec[16] = {0};
+  int32_t Nr = rijndaelKeySetupDec(rk, session_key, 128);
+  AesCbcDecrypt(rk, Nr, ivec, input_buffer, output_buffer, input_size);
 }
 
 namespace rex::runtime {
@@ -192,6 +278,15 @@ int XexModule::ApplyPatch(XexModule* module) {
     return 1;
   }
 
+  // Sleeping_Dogs-nx (BUG-001): validate TitleID and source digest before mutating the base module.
+  const auto* base_exec = module ? module->opt_execution_info() : nullptr;
+  const auto* patch_exec = opt_execution_info();
+  if (base_exec && patch_exec && base_exec->title_id != patch_exec->title_id) {
+    REXLOG_ERROR("XEX patch TitleID {:08X} does not match base TitleID {:08X}; rejecting patch",
+                 uint32_t(patch_exec->title_id), uint32_t(base_exec->title_id));
+    return 6;
+  }
+
   // Grab the delta descriptor and get to work.
   xex2_opt_delta_patch_descriptor* patch_header = nullptr;
   GetOptHeader(XEX_HEADER_DELTA_PATCH_DESCRIPTOR, reinterpret_cast<void**>(&patch_header));
@@ -204,9 +299,9 @@ int XexModule::ApplyPatch(XexModule* module) {
   s.finalize(digest);
 
   if (memcmp(digest, patch_header->digest_source, 0x14) != 0) {
-    REXLOG_WARN(
-        "XEX patch signature hash doesn't match base XEX signature hash, patch "
-        "will likely fail!");
+    REXLOG_ERROR(
+        "XEX patch signature hash doesn't match base XEX signature hash; rejecting incompatible patch");
+    return 7;
   }
 
   uint32_t size = module->xex_header()->header_size;
@@ -270,9 +365,33 @@ int XexModule::ApplyPatch(XexModule* module) {
   // Apply header patch...
   uint32_t headerpatch_size = patch_header->info.compressed_len + 0xC;
 
+  // Port 584: the whole list (xex_header_patch_whole_list), never past the update's header; checked entries
+  // (xex_delta_patch_bounds) within the base's header buffer as it stands now.
+  const bool delta_bounds = REXCVAR_GET(xex_delta_patch_bounds);
+  const bool whole_list = REXCVAR_GET(xex_header_patch_whole_list);
+  if (whole_list || delta_bounds) {
+    const auto* info_bytes = reinterpret_cast<const uint8_t*>(&patch_header->info);
+    const auto* mem_begin = xex_header_mem_.data();
+    const auto* mem_end = mem_begin + xex_header_mem_.size();
+    const bool inside = info_bytes >= mem_begin && info_bytes < mem_end;
+    const size_t len =
+        inside ? rex::kernel_exact::XexHeaderPatchLength(
+                     patch_header->size, size_t(info_bytes - reinterpret_cast<const uint8_t*>(patch_header)),
+                     size_t(mem_end - info_bytes), patch_header->info.compressed_len, whole_list)
+               : 0;
+    if (len) {
+      headerpatch_size = uint32_t(len);
+    } else if (delta_bounds) {
+      REXLOG_ERROR("XEX header patch is out of range (descriptor size {:#x}); rejecting the patch",
+                   uint32_t(patch_header->size));
+      return 2;
+    }
+  }
+
   int result_code =
       lzxdelta_apply_patch(&patch_header->info, headerpatch_size,
-                           file_format_header->compression_info.normal.window_size, header_ptr);
+                           file_format_header->compression_info.normal.window_size, header_ptr,
+                           delta_bounds ? module->xex_header_mem_.size() : 0);
   if (result_code) {
     REXLOG_ERROR("XEX header patch application failed, error code {}", result_code);
     return result_code;
@@ -306,6 +425,16 @@ int XexModule::ApplyPatch(XexModule* module) {
       assert_always();
       return 6;
     }
+  }
+
+  // Port 584: the image deltas may touch the larger of the old and new images (both committed now); the image move
+  // stays inside them (xex_delta_patch_bounds).
+  const size_t image_span = std::max(original_image_size, new_image_size);
+  if (delta_bounds && patch_header->delta_image_source_offset &&
+      (uint64_t(patch_header->delta_image_source_offset) + patch_header->delta_image_source_size > image_span ||
+       uint64_t(patch_header->delta_image_target_offset) + patch_header->delta_image_source_size > image_span)) {
+    REXLOG_ERROR("XEX image patch source is out of range (image {:#x}); rejecting the patch", image_span);
+    return 9;
   }
 
   uint8_t orig_session_key[0x10];
@@ -381,6 +510,17 @@ int XexModule::ApplyPatch(XexModule* module) {
 
   // Now loop through each block and apply the delta patches inside
   while (cur_block->block_size) {
+    // Port 584: each block (its 24-byte info first) inside the update's data (xex_delta_patch_bounds).
+    if (delta_bounds) {
+      const size_t block_offset = size_t(p - input_buffer);
+      if (cur_block->block_size < 24 || block_offset > patch_length ||
+          cur_block->block_size > patch_length - block_offset) {
+        result_code = 9;
+        REXLOG_ERROR("XEX patch block at {:#x} (size {:#x}) is out of range of {:#x}", block_offset,
+                     uint32_t(cur_block->block_size), patch_length);
+        break;
+      }
+    }
     const auto* next_block = (const xex2_compressed_block_info*)p;
 
     // Compare block hash, if no match we probably used wrong decrypt key
@@ -403,7 +543,8 @@ int XexModule::ApplyPatch(XexModule* module) {
     // Apply delta patch
     result_code =
         lzxdelta_apply_patch((xex2_delta_patch*)p, block_data_size,
-                             file_format_header->compression_info.normal.window_size, base_exe);
+                             file_format_header->compression_info.normal.window_size, base_exe,
+                             delta_bounds ? image_span : 0);
     if (result_code) {
       break;
     }
@@ -417,8 +558,14 @@ int XexModule::ApplyPatch(XexModule* module) {
     if (original_image_size > new_image_size) {
       uint32_t size_delta = original_image_size - new_image_size;
       uint32_t addr_free_mem = module->base_address_ + new_image_size;
+      // banjo-nx (2026-10-29): not the function table that follows the new image (the base image covered its
+      // start; UserModule writes the table again after the patch).
+      if (uint32_t table = memory()->FunctionTableBaseIn(addr_free_mem, size_delta)) {
+        size_delta = table - addr_free_mem;
+      }
 
-      bool free_result = memory()->LookupHeap(addr_free_mem)->Decommit(addr_free_mem, size_delta);
+      bool free_result =
+          !size_delta || memory()->LookupHeap(addr_free_mem)->Decommit(addr_free_mem, size_delta);
 
       if (!free_result) {
         REXLOG_ERROR("Unable to decommit XEX memory at {:08X}-{:08X}.", addr_free_mem, size_delta);
@@ -594,20 +741,9 @@ int XexModule::ReadImageBasicCompressed(const void* xex_addr, size_t xex_length)
         }
         memcpy(d, p, data_size);
         break;
-      case XEX_ENCRYPTION_NORMAL: {
-        const uint8_t* ct = p;
-        uint8_t* pt = d;
-        for (size_t m = 0; m < data_size; m += 16, ct += 16, pt += 16) {
-          // Decrypt 16 uint8_ts from input -> output.
-          rijndaelDecrypt(rk, Nr, ct, pt);
-          for (size_t i = 0; i < 16; i++) {
-            // XOR with previous.
-            pt[i] ^= ivec[i];
-            // Set previous.
-            ivec[i] = ct[i];
-          }
-        }
-      } break;
+      case XEX_ENCRYPTION_NORMAL:
+        AesCbcDecrypt(rk, Nr, ivec, p, d, data_size);
+        break;
       default:
         assert_always();
         return 1;
@@ -674,9 +810,16 @@ int XexModule::ReadImageCompressed(const void* xex_addr, size_t xex_length) {
     const auto* next_block = (const xex2_compressed_block_info*)p;
 
     // Compare block hash, if no match we probably used wrong decrypt key
-    s.reset();
-    s.processBytes(p, cur_block->block_size);
-    s.finalize(block_calced_digest);
+#if defined(__SWITCH__)
+    if (HwCryptoChecked()) {
+      sha1CalculateHash(block_calced_digest, p, cur_block->block_size);  // port 395: the CPU's SHA-1 instructions
+    } else
+#endif
+    {
+      s.reset();
+      s.processBytes(p, cur_block->block_size);
+      s.finalize(block_calced_digest);
+    }
     if (memcmp(block_calced_digest, cur_block->block_hash, 0x14) != 0) {
       result_code = 2;
       break;
@@ -833,6 +976,76 @@ int XexModule::ReadPEHeaders() {
   // DumpTLSDirectory(pImageBase, pNTHeader, (PIMAGE_TLS_DIRECTORY32)0);
   // DumpExportsSection(pImageBase, pNTHeader);
   return 0;
+}
+
+// Port 622 (f3-nx v1.0.2, YottaImoto/F3NX 5c276b60, its xex_module.cpp): see the header. Hardened: the new header's
+// security info and page descriptors inside it, the new image at most 256 MB, the image's growth allocated before
+// anything is written (a failure there changes nothing).
+bool XexModule::ReplaceHeaderAndImage(const uint8_t* header, size_t header_size, const ImageConverter& convert) {
+  if (!loaded_ || finished_load_ || !header || header_size < sizeof(xex2_header) || !convert || !base_address_) {
+    return false;
+  }
+  const auto* new_header = reinterpret_cast<const xex2_header*>(header);
+  if (xex_format_ != kFormatXex2 || new_header->magic != kXEX2Signature ||
+      uint32_t(new_header->header_size) != header_size) {
+    REXLOG_ERROR("XEX header replacement: not an XEX2 header of this format and size {}", header_size);
+    return false;
+  }
+  const uint32_t security_offset = new_header->security_offset;
+  if (uint64_t(security_offset) + sizeof(xex2_security_info) > header_size) {
+    REXLOG_ERROR("XEX header replacement: security info outside the header");
+    return false;
+  }
+  // The new image's size, as image_size() counts it, from the new header's page descriptors.
+  auto heap = memory()->LookupHeap(base_address_);
+  if (!heap) {
+    return false;
+  }
+  const auto* security = reinterpret_cast<const xex2_security_info*>(header + security_offset);
+  const uint32_t descriptor_count = security->page_descriptor_count;
+  if (uint64_t(security_offset) + sizeof(xex2_security_info) +
+          uint64_t(descriptor_count) * sizeof(xex2_page_descriptor) >
+      header_size) {
+    REXLOG_ERROR("XEX header replacement: page descriptors outside the header");
+    return false;
+  }
+  uint64_t new_size = 0;
+  for (uint32_t i = 0; i < descriptor_count; i++) {
+    xex2_page_descriptor desc;
+    desc.value = rex::byte_swap(security->page_descriptors[i].value);
+    new_size += uint64_t(desc.page_count) * heap->page_size();
+  }
+  const uint32_t old_size = image_size();
+  if (!new_size || new_size > 0x10000000) {
+    return false;
+  }
+  // The loaded image is read in place (nothing writes guest memory until the conversion has succeeded).
+  const uint8_t* old_image = memory()->TranslateVirtual(base_address_);
+  std::vector<uint8_t> new_image(size_t(new_size), 0);
+  if (!convert(old_image, old_size, new_image.data(), uint32_t(new_size))) {
+    return false;  // nothing changed
+  }
+  if (new_size > old_size) {
+    const uint32_t address = base_address_ + old_size;
+    const uint32_t delta = uint32_t(new_size) - old_size;
+    auto* tail_heap = memory()->LookupHeap(address);
+    if (!tail_heap ||
+        !tail_heap->AllocFixed(address, delta, 4096,
+                               rex::memory::kMemoryAllocationReserve | rex::memory::kMemoryAllocationCommit,
+                               rex::memory::kMemoryProtectRead | rex::memory::kMemoryProtectWrite)) {
+      REXLOG_ERROR("XEX header replacement: unable to allocate XEX memory at {:08X}-{:08X}", address, delta);
+      return false;  // nothing changed yet
+    }
+  }
+  xex_header_mem_.assign(header, header + header_size);
+  ReadSecurityInfo();
+  uint8_t* image = memory()->TranslateVirtual(base_address_);
+  std::memcpy(image, new_image.data(), new_image.size());
+  if (old_size > new_size) {
+    std::memset(image + new_size, 0, old_size - size_t(new_size));
+  }
+  REXLOG_INFO("XEX header replacement: {} header bytes, image {} -> {} bytes", header_size, old_size, new_size);
+  return true;
 }
 
 void XexModule::ReadSecurityInfo() {
@@ -1033,7 +1246,11 @@ bool XexModule::LoadContinue() {
   }
 
   // Populate binary introspection data
+#if !REX_PLATFORM_SWITCH
+  // The sections and import symbols by name: only the code generator asks for them (sdk/src/codegen), and it runs on a
+  // computer. (Port 1468, host code round, 2026-12-27; idea 6664: a text made for every import at each start.)
   PopulateBinaryData();
+#endif
 
   return true;
 }
@@ -1073,10 +1290,12 @@ bool XexModule::SetupLibraryImports(const std::string_view name,
   library_info.version.value = library->version().value;
   library_info.min_version.value = library->version_min().value;
 
-  // Use a map to properly pair type 0 (variable) and type 1 (thunk) records by ordinal.
+  // Pair type 0 (variable) and type 1 (thunk) records by ordinal.
   // Import table entries alternate: type 0 has ordinal info, type 1 has thunk address.
   // They may not come in immediate succession, so we pair by ordinal.
-  std::unordered_map<uint16_t, ImportLibraryFn> import_map;
+  // Port 1468 (host code round, 2026-12-27; idea 6668): in the list itself, kept in the order of the ordinals, where a hash
+  // table was filled, its keys copied out and sorted, and every one looked up again.
+  std::vector<ImportLibraryFn>& imports = library_info.imports;
 
   for (uint32_t i = 0; i < library->count; i++) {
     uint32_t record_addr = library->import_table[i];
@@ -1089,7 +1308,14 @@ bool XexModule::SetupLibraryImports(const std::string_view name,
     uint16_t record_type = (record_value & 0xFF000000) >> 24;
     uint16_t ordinal = record_value & 0xFFFF;
 
-    auto& import_info = import_map[ordinal];
+    size_t at = imports.size();  // (from the end: tables are mostly in order, and a pair lies together)
+    while (at && imports[at - 1].ordinal > ordinal)
+      --at;
+    if (at && imports[at - 1].ordinal == ordinal)
+      --at;
+    else
+      imports.insert(imports.begin() + at, ImportLibraryFn{});
+    auto& import_info = imports[at];
     import_info.ordinal = ordinal;
 
     if (record_type == 0) {
@@ -1120,21 +1346,8 @@ bool XexModule::SetupLibraryImports(const std::string_view name,
     }
   }
 
-  // Convert map to vector (sorted by ordinal for consistent output)
-  std::vector<uint16_t> ordinals;
-  ordinals.reserve(import_map.size());
-  for (const auto& [ordinal, _] : import_map) {
-    ordinals.push_back(ordinal);
-  }
-  std::sort(ordinals.begin(), ordinals.end());
-
-  for (uint16_t ordinal : ordinals) {
-    library_info.imports.push_back(import_map[ordinal]);
-  }
-
-  import_libs_.push_back(library_info);
-  REXLOG_DEBUG("created symbols for import library {} with {} imports", base_name,
-               library_info.imports.size());
+  REXLOG_DEBUG("created symbols for import library {} with {} imports", base_name, imports.size());
+  import_libs_.push_back(std::move(library_info));
 
   return true;
 }

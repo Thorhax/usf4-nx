@@ -17,9 +17,15 @@
 #if defined(_WIN32)
 #include <plume_d3d12.h>
 #endif
+#if defined(__SWITCH__)
+#include <unistd.h>  // sbrk (QueryGpuMemory: the heap's room)
+extern "C" char *fake_heap_end;  // libnx: the end of the malloc heap (the SDK's __libnx_initheap sets it)
+#endif
 #if defined(PLUME_DEKO3D)
 #include <plume_deko3d.h>  // banjo-nx (2026-10-17): the deko3d back end
+#include "renut_engine/gpu/backend/host_shader_blob.h"  // port 1920
 #include "renut_engine/gpu/banjo_renut_deko3d.h"
+#include "renut_engine/gpu/shaders/host/host_shader_dictionary.h"
 #endif
 
 #include "renut_engine/gpu/log.h"
@@ -55,12 +61,14 @@ namespace renut::gpu {
 namespace {
 
 Backend ResolveBackend() {
-#if SA2_SWITCH_NO_NVK && defined(PLUME_DEKO3D)
-  // sa2-nx (2026-10-20): no Vulkan driver in this build (REXGLUE_SWITCH_NO_NVK): deko3d whatever the key says.
-  RGPU_INFO("renut_gpu_backend: deko3d (this build links no Vulkan driver: REXGLUE_SWITCH_NO_NVK)");
-  return Backend::Deko3D;
-#elif defined(_WIN32)
+#if defined(_WIN32)
   return REXCVAR_GET(renut_gpu_backend) == "d3d12" ? Backend::D3D12 : Backend::Vulkan;
+#elif defined(PLUME_DEKO3D) && BANJO_SWITCH_NO_VULKAN
+  // banjo-nx (2026-10-20): no Vulkan driver in this Switch build (switch_vulkan_stubs.c): deko3d whatever the config.
+  if (REXCVAR_GET(renut_gpu_backend) != "deko3d")
+    RGPU_WARN("renut_gpu_backend = \"{}\" needs Vulkan, which this build does not have: deko3d instead",
+              REXCVAR_GET(renut_gpu_backend));
+  return Backend::Deko3D;
 #elif defined(PLUME_DEKO3D)
   return REXCVAR_GET(renut_gpu_backend) == "deko3d" ? Backend::Deko3D : Backend::Vulkan;
 #else
@@ -283,6 +291,9 @@ plume::RenderShaderFormat HostShaderFormat() {
 }
 
 std::unique_ptr<plume::RenderInterface> CreateRenderInterface() {
+#if defined(PLUME_DEKO3D) && BANJO_SWITCH_NO_VULKAN
+  detail::LatchBackend();  // port 1491: ActiveBackend() is a constant here; the line about another choice
+#endif
 #if defined(PLUME_DEKO3D)
   if (IsDeko3D()) {
     // banjo-nx: the DKSH cache (variants compiled before, on the PC or by this console) before the device exists.
@@ -397,6 +408,20 @@ GpuMemoryUsage QueryGpuMemory(plume::RenderDevice *device) {
     const plume::Deko3DStats &st = plume::GetDeko3DStats();
     usage.local_used = st.imageBytes + st.bufferBytes + st.codeBytes + st.commandBytes;
     usage.local_budget = 0;
+#if defined(__SWITCH__)
+    // banjo-nx (2026-10-22): plume takes deko3d's memory from the malloc heap (memalign), which also holds the guest's
+    // memory and everything of the CPU's: the budget is what deko3d holds plus the heap's room left, so "budget left"
+    // is that room and the texture rules work here too (render/textures.cpp: banjo_renut_textures_reserve_mb, Renut's
+    // backstop at 85 %). With a budget of 0 they never released a host texture on the Switch: loading the town filled
+    // the heap (consoles runs of 36z3 and 36z6: std::bad_alloc, 2,903 of 3,090 MB in use, 744 MB of textures).
+    // The room is what sbrk has not handed out yet (O(1)); the free pieces inside what it has (mallinfo walks them
+    // all) are left out: many are too small for an image, so this errs on the side of releasing earlier.
+    {
+      const char *top = static_cast<const char *>(sbrk(0));
+      const uint64_t room = (top && fake_heap_end > top) ? uint64_t(fake_heap_end - top) : 0;
+      usage.local_budget = usage.local_used + room;
+    }
+#endif
     usage.valid = true;
     return usage;
   }
@@ -481,6 +506,45 @@ bool GraphicsPipelineCreated(const plume::RenderPipeline *pipeline) {
   return static_cast<const plume::VulkanGraphicsPipeline *>(pipeline)->vk != VK_NULL_HANDLE;
 }
 
+#if defined(PLUME_DEKO3D)
+[[gnu::cold]] const std::vector<uint8_t> &HostShaderDictionary() {
+  static const std::vector<uint8_t> &bytes = *new std::vector<uint8_t>([] {  // (never freed: uam's thread may ask while the program ends)
+    const char *why = "";
+    std::vector<uint8_t> b = UnpackBytes(g_host_shader_dictionary, sizeof(g_host_shader_dictionary), g_host_shader_dictionary_size,
+                                         nullptr, &why);
+    if (b.empty())
+      RGPU_ERROR("The host shaders' dictionary does not unpack ({}): none of them can be made", why);
+    return b;
+  }());
+  return bytes;
+}
+
+// Port 1920: a deko3d host shader stored packed (host_shader_blob.h): unpacked for the back end, which keeps the default variant's code
+// and, as with the game's own shaders (CreateGameShader), unpacks the text again when a variant needs it, not holding it meanwhile.
+[[gnu::cold]] static std::unique_ptr<plume::RenderShader> CreatePackedHostShader(plume::RenderDevice *device, const HostShaderBlob &blob,
+                                                                                 const char *name) {
+  const std::span<const uint8_t> stored(blob.deko3d, blob.deko3d_size);
+  const char *why = "";
+  const std::vector<uint8_t> bytes = UnpackHostShader(stored, &why);
+  if (bytes.empty()) {
+    RGPU_ERROR("Host shader '{}' does not unpack: {}", name, why);
+    return nullptr;
+  }
+  auto shader = device->createShader(bytes.data(), bytes.size(), "main", HostShaderFormat());
+  if (shader)
+    plume::Deko3DShaderSetGlslLoader(shader.get(), [stored] {
+      const char *unused = nullptr;
+      const std::vector<uint8_t> again = UnpackHostShader(stored, &unused);
+      plume::Deko3DShaderBlob header;
+      if (again.size() < sizeof(header))
+        return std::string();
+      std::memcpy(&header, again.data(), sizeof(header));
+      return std::string(reinterpret_cast<const char *>(again.data()) + sizeof(header), header.glslSize);
+    });
+  return shader;
+}
+#endif
+
 std::unique_ptr<plume::RenderShader> CreateHostShader(plume::RenderDevice *device,
                                                       const HostShaderBlob &blob,
                                                       const char *name) {
@@ -495,7 +559,12 @@ std::unique_ptr<plume::RenderShader> CreateHostShader(plume::RenderDevice *devic
     RGPU_ERROR("Host shader '{}' has no {} blob", name, BackendName(ActiveBackend()));
     return nullptr;
   }
+#if defined(PLUME_DEKO3D)
+  const bool packed = IsDeko3D() && HostShaderPacked({blob.deko3d, blob.deko3d_size});  // port 1920
+  auto shader = packed ? CreatePackedHostShader(device, blob, name) : device->createShader(data, size, "main", HostShaderFormat());
+#else
   auto shader = device->createShader(data, size, "main", HostShaderFormat());
+#endif
   if (!shader)
     RGPU_ERROR("createShader failed for host shader '{}'", name);
   else

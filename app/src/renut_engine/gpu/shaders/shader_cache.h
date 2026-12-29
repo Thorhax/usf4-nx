@@ -45,6 +45,10 @@ struct ShaderCacheEntry {
 // ShaderCacheEntry::shaderFlags: the pixel shader kills pixels (a kill instruction, not the alpha test) / writes depth.
 constexpr uint32_t kShaderFlagPixelKill = 1;
 constexpr uint32_t kShaderFlagPixelDepth = 2;
+// tekken6-nx (2026-11-25): bit kShaderFlagCubeShift + i: the shader samples fetch constant i as a cube (XenosRecomp's
+// SHADER_FLAG_CUBE_SHIFT). FillTextures gives such a slot holding a 2D texture a cube made of it.
+constexpr uint32_t kShaderFlagCubeShift = 4;
+inline uint32_t ShaderCubeFetchMask(uint32_t shader_flags) { return (shader_flags >> kShaderFlagCubeShift) & 0x0FFFFFFFu; }
 
 // banjo-nx: a literal register's value as the shader defines it (host-order words).
 struct ShaderLiteral {

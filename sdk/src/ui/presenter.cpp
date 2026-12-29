@@ -99,6 +99,13 @@ REXCVAR_DEFINE_BOOL(present_own_thread, REX_PRESENT_OWN_THREAD_DEFAULT, "UI/Pres
                     "recording, so the GPU does not run out of work while presenting")
     .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
 
+// Port 831 (pes13-nx): read straight from the settings file by switch_saltynx.cpp (it starts before the cvars are
+// loaded); defined here only so the config loader knows the key.
+REXCVAR_DEFINE_BOOL(switch_saltynx, true, "UI/Presenter",
+                    "Switch: SaltyNX overlay blocks (NX-FPS, Reverse-NX), which also raise the process session cap. "
+                    "false = none of it, from the start (read from the config file at startup)")
+    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+
 /*
  * See RequestPaintFromPaintThread. Discarding threw away half of the frames, and the share of frames
  * over 50 ms went from 8.20 % to 47.52 %. Steady beats fast.

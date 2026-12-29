@@ -1,0 +1,292 @@
+diff --git a/bolt/include/bolt/Core/BinaryContext.h b/bolt/include/bolt/Core/BinaryContext.h
+index 91ecf89..a8ba74c 100644
+--- a/bolt/include/bolt/Core/BinaryContext.h
++++ b/bolt/include/bolt/Core/BinaryContext.h
+@@ -792,6 +792,13 @@ public:
+   /// Area in the input binary reserved for BOLT.
+   AddressRange BOLTReserved;
+ 
++  /// renut-ultimate (Switch): reserved space for new writable sections (instrumentation counters).
++  AddressRange BOLTReservedRW;
++
++  /// The next free address in BOLTReservedRW: sections are mapped in several
++  /// rounds (the output, then each runtime library object), each after the last.
++  uint64_t BOLTReservedRWNext{0};
++
+   /// Address of the code/function that is executed before any other code in
+   /// the binary.
+   std::optional<uint64_t> StartFunctionAddress;
+diff --git a/bolt/include/bolt/Rewrite/RewriteInstance.h b/bolt/include/bolt/Rewrite/RewriteInstance.h
+index 91d62a7..e0e951b 100644
+--- a/bolt/include/bolt/Rewrite/RewriteInstance.h
++++ b/bolt/include/bolt/Rewrite/RewriteInstance.h
+@@ -428,6 +428,9 @@ private:
+   /// Symbol markers for BOLT reserved area.
+   static StringRef getBOLTReservedStart() { return "__bolt_reserved_start"; }
+   static StringRef getBOLTReservedEnd() { return "__bolt_reserved_end"; }
++  // renut-ultimate (Switch): room for new writable sections inside an existing writable segment.
++  static StringRef getBOLTReservedRWStart() { return "__bolt_reserved_rw_start"; }
++  static StringRef getBOLTReservedRWEnd() { return "__bolt_reserved_rw_end"; }
+ 
+   /// Common section names.
+   static StringRef getEHFrameSectionName() { return ".eh_frame"; }
+diff --git a/bolt/lib/Core/BinaryContext.cpp b/bolt/lib/Core/BinaryContext.cpp
+index 84f1853..fc73eb9 100644
+--- a/bolt/lib/Core/BinaryContext.cpp
++++ b/bolt/lib/Core/BinaryContext.cpp
+@@ -2110,8 +2110,11 @@ BinarySection &BinaryContext::registerSection(BinarySection *Section) {
+   (void)Res;
+   assert(Res.second && "can't register the same section twice.");
+ 
+-  // Only register allocatable sections in the AddressToSection map.
+-  if (Section->isAllocatable() && Section->getAddress())
++  // Include real input sections at address zero, as used by libnx. Synthetic
++  // sections with no assigned address must still stay out of the map.
++  if (Section->isAllocatable() &&
++      (Section->getAddress() ||
++       (Section->hasSectionRef() && Section->getSize())))
+     AddressToSection.insert(std::make_pair(Section->getAddress(), Section));
+   NameToSection.insert(
+       std::make_pair(std::string(Section->getName()), Section));
+diff --git a/bolt/lib/Rewrite/RewriteInstance.cpp b/bolt/lib/Rewrite/RewriteInstance.cpp
+index 96045a9..31b39ce 100644
+--- a/bolt/lib/Rewrite/RewriteInstance.cpp
++++ b/bolt/lib/Rewrite/RewriteInstance.cpp
+@@ -949,7 +949,12 @@ void RewriteInstance::discoverFileObjects() {
+       continue;
+ 
+     StringRef SymName = cantFail(Symbol.getName(), "cannot get symbol name");
+-    if (SymbolAddress == 0) {
++    // The libnx entry point is a defined assembly symbol at address zero.
++    // Keep it so relocations in the startup code have a containing function.
++    if (SymbolAddress == 0 &&
++        ((SymbolType != SymbolRef::ST_Function &&
++          SymbolType != SymbolRef::ST_Unknown) ||
++         (SymbolFlags & SymbolRef::SF_Absolute))) {
+       if (opts::Verbosity >= 1 && SymbolType == SymbolRef::ST_Function)
+         BC->errs() << "BOLT-WARNING: function with 0 address seen\n";
+       continue;
+@@ -1050,7 +1055,9 @@ void RewriteInstance::discoverFileObjects() {
+       continue;
+     }
+ 
+-    if (SymName == getBOLTReservedStart() || SymName == getBOLTReservedEnd()) {
++    if (SymName == getBOLTReservedStart() || SymName == getBOLTReservedEnd() ||
++        SymName == getBOLTReservedRWStart() ||
++        SymName == getBOLTReservedRWEnd()) {
+       registerName(SymbolSize);
+       continue;
+     }
+@@ -1375,6 +1382,29 @@ void RewriteInstance::discoverBOLTReserved() {
+   BC->BOLTReserved = AddressRange(StartBD->getAddress(), EndBD->getAddress());
+   BC->outs() << "BOLT-INFO: using reserved space for allocating new sections\n";
+ 
++  // renut-ultimate (Switch): new writable sections go to their own reserved range, inside a writable segment that
++  // already exists: the Switch's NRO maps only the input's three segments.
++  BinaryData *RWStartBD = BC->getBinaryDataByName(getBOLTReservedRWStart());
++  BinaryData *RWEndBD = BC->getBinaryDataByName(getBOLTReservedRWEnd());
++  if (!RWStartBD != !RWEndBD) {
++    BC->errs() << "BOLT-ERROR: one of the symbols is missing from the binary: "
++               << getBOLTReservedRWStart() << ", " << getBOLTReservedRWEnd()
++               << '\n';
++    exit(1);
++  }
++  if (RWStartBD) {
++    // No alignment asked of the range: each section placed in it is aligned
++    // as it needs (the counters to BOLT's page size).
++    if (RWStartBD->getAddress() >= RWEndBD->getAddress()) {
++      BC->errs() << "BOLT-ERROR: invalid writable reserved space boundaries\n";
++      exit(1);
++    }
++    BC->BOLTReservedRW =
++        AddressRange(RWStartBD->getAddress(), RWEndBD->getAddress());
++    BC->BOLTReservedRWNext = BC->BOLTReservedRW.start();
++    BC->outs() << "BOLT-INFO: using reserved space for new writable sections\n";
++  }
++
+   PHDRTableOffset = 0;
+   PHDRTableAddress = 0;
+   NewTextSegmentAddress = 0;
+@@ -2138,7 +2168,7 @@ void RewriteInstance::adjustCommandLineOptions() {
+     opts::HotTextMoveSections.addValue(".never_hugify");
+   }
+ 
+-  if (opts::UseOldText && !BC->OldTextSectionAddress) {
++  if (opts::UseOldText && !BC->OldTextSectionSize) {
+     BC->errs()
+         << "BOLT-WARNING: cannot use old .text as the section was not found"
+            "\n";
+@@ -4108,7 +4138,14 @@ void RewriteInstance::mapAllocatableSections(
+   enum : uint8_t { ST_READONLY, ST_READWRITE };
+   for (uint8_t SType = ST_READONLY; SType <= ST_READWRITE; ++SType) {
+     const uint64_t LastNextAvailableAddress = NextAvailableAddress;
+-    if (SType == ST_READWRITE) {
++    const bool UseReservedRW =
++        SType == ST_READWRITE && !BC->BOLTReservedRW.empty();
++    if (UseReservedRW) {
++      // renut-ultimate (Switch): writable sections in the writable reserved
++      // range, after those an earlier round placed there.
++      NextAvailableAddress = BC->BOLTReservedRWNext;
++      NewWritableSegmentAddress = NextAvailableAddress;
++    } else if (SType == ST_READWRITE) {
+       // Align R+W segment to regular page size
+       NextAvailableAddress = alignTo(NextAvailableAddress, BC->RegularPageSize);
+       NewWritableSegmentAddress = NextAvailableAddress;
+@@ -4170,6 +4207,27 @@ void RewriteInstance::mapAllocatableSections(
+     if (SType == ST_READONLY) {
+       if (NewTextSegmentAddress)
+         NewTextSegmentSize = NextAvailableAddress - NewTextSegmentAddress;
++    } else if (UseReservedRW) {
++      if (NextAvailableAddress > BC->BOLTReservedRW.end()) {
++        BC->errs() << "BOLT-ERROR: writable reserved space ("
++                   << BC->BOLTReservedRW.size()
++                   << " bytes) is smaller than required for new writable "
++                      "sections ("
++                   << NextAvailableAddress - BC->BOLTReservedRW.start()
++                   << " bytes)\n";
++        exit(1);
++      }
++      if (NextAvailableAddress != BC->BOLTReservedRWNext)
++        BC->outs() << "BOLT-INFO: new writable sections now use 0x"
++                   << Twine::utohexstr(NextAvailableAddress -
++                                       BC->BOLTReservedRW.start())
++                   << " bytes of the writable reserved space\n";
++      BC->BOLTReservedRWNext = NextAvailableAddress;
++      // Inside an existing segment: no new segment, and the read-only cursor
++      // goes on where it was.
++      NewWritableSegmentAddress = 0;
++      NewWritableSegmentSize = 0;
++      NextAvailableAddress = LastNextAvailableAddress;
+     } else if (SType == ST_READWRITE) {
+       NewWritableSegmentSize = NextAvailableAddress - NewWritableSegmentAddress;
+       // Restore NextAvailableAddress if no new writable sections
+@@ -4278,7 +4336,9 @@ void RewriteInstance::patchELFPHDRTable() {
+     }
+   }
+ 
+-  if (opts::Instrument)
++  // renut-ultimate (Switch): in reserved mode the instrumented code and its
++  // counters are inside the input's segments: no new program headers.
++  if (opts::Instrument && BC->BOLTReserved.empty())
+     Phnum += 2;
+ 
+   if (BC->NewSegments.empty()) {
+@@ -5384,7 +5444,17 @@ void RewriteInstance::patchELFAllocatableRelrSection(
+       RelOffset = RelOffset == 0 ? SectionAddress + Rel.Offset : RelOffset;
+       assert((RelOffset & 1) == 0 && "Wrong relocation offset");
+       RelOffsets.emplace(RelOffset);
+-      FixAddend(Section, Rel, RelOffset);
++      // renut-ultimate (Switch): RelOffset is an address; the file offset of
++      // that address is not the same number when the load segments do not
++      // start at file offset == address (libnx's NRO layout: 0x10000 apart).
++      // Writing at the address wrote each fixed pointer 0x10000 too low (over
++      // .dynamic, in Katamari).
++      if (const uint64_t RelFileOffset = getFileOffsetForAddress(RelOffset))
++        FixAddend(Section, Rel, RelFileOffset);
++      else
++        BC->errs() << "BOLT-WARNING: no file offset for the relative "
++                      "relocation at 0x"
++                   << Twine::utohexstr(RelOffset) << '\n';
+     }
+   }
+ 
+diff --git a/bolt/lib/Target/AArch64/AArch64MCPlusBuilder.cpp b/bolt/lib/Target/AArch64/AArch64MCPlusBuilder.cpp
+index 9732617..d501666 100644
+--- a/bolt/lib/Target/AArch64/AArch64MCPlusBuilder.cpp
++++ b/bolt/lib/Target/AArch64/AArch64MCPlusBuilder.cpp
+@@ -20,6 +20,7 @@
+ #include "bolt/Core/BinaryBasicBlock.h"
+ #include "bolt/Core/BinaryFunction.h"
+ #include "bolt/Core/MCPlusBuilder.h"
++#include "bolt/Utils/CommandLineOpts.h"
+ #include "llvm/BinaryFormat/ELF.h"
+ #include "llvm/MC/MCContext.h"
+ #include "llvm/MC/MCInstBuilder.h"
+@@ -123,7 +124,37 @@ static void createMovz(MCInst &Inst, MCPhysReg Reg, uint64_t Imm) {
+   Inst.addOperand(MCOperand::createImm(0));
+ }
+ 
++// renut-ultimate (Switch): the Nintendo Switch's Cortex-A57 is ARMv8.0, without LSE: LDADD is an undefined
++// instruction there. With --aarch64-instr-no-lse a counter is a plain load, add and store; increments two threads
++// make on one counter at the same moment can be lost (GCC's -fprofile-update=single does the same).
++static cl::opt<bool> InstrNoLSE(
++    "aarch64-instr-no-lse",
++    cl::desc("AArch64 instrumentation counters with LDR/ADD/STR instead of LSE's LDADD (ARMv8.0 cores; racing "
++             "increments of one counter can be lost)"),
++    cl::init(false), cl::cat(opts::BoltInstrCategory));
++
++static InstructionListType createIncMemoryNoLSE(MCPhysReg RegTo,
++                                                MCPhysReg RegTmp) {
++  InstructionListType Insts(3);
++  Insts[0].setOpcode(AArch64::LDRXui);
++  Insts[0].addOperand(MCOperand::createReg(RegTmp));
++  Insts[0].addOperand(MCOperand::createReg(RegTo));
++  Insts[0].addOperand(MCOperand::createImm(0));
++  Insts[1].setOpcode(AArch64::ADDXri);
++  Insts[1].addOperand(MCOperand::createReg(RegTmp));
++  Insts[1].addOperand(MCOperand::createReg(RegTmp));
++  Insts[1].addOperand(MCOperand::createImm(1));
++  Insts[1].addOperand(MCOperand::createImm(0));
++  Insts[2].setOpcode(AArch64::STRXui);
++  Insts[2].addOperand(MCOperand::createReg(RegTmp));
++  Insts[2].addOperand(MCOperand::createReg(RegTo));
++  Insts[2].addOperand(MCOperand::createImm(0));
++  return Insts;
++}
++
+ static InstructionListType createIncMemory(MCPhysReg RegTo, MCPhysReg RegTmp) {
++  if (InstrNoLSE)
++    return createIncMemoryNoLSE(RegTo, RegTmp);
+   InstructionListType Insts;
+   Insts.emplace_back();
+   createMovz(Insts.back(), RegTmp, 1);
+@@ -2490,7 +2521,8 @@ public:
+   createInstrIncMemory(const MCSymbol *Target, MCContext *Ctx, bool IsLeaf,
+                        unsigned CodePointerSize) const override {
+     unsigned int I = 0;
+-    InstructionListType Instrs(IsLeaf ? 12 : 10);
++    InstructionListType Insts = createIncMemory(AArch64::X0, AArch64::X2);
++    InstructionListType Instrs((IsLeaf ? 10 : 8) + Insts.size());
+ 
+     if (IsLeaf)
+       createStackPointerIncrement(Instrs[I++], 128);
+@@ -2501,8 +2533,6 @@ public:
+     std::copy(Addr.begin(), Addr.end(), Instrs.begin() + I);
+     I += Addr.size();
+     storeReg(Instrs[I++], AArch64::X2, AArch64::SP);
+-    InstructionListType Insts = createIncMemory(AArch64::X0, AArch64::X2);
+-    assert(Insts.size() == 2 && "Invalid Insts size");
+     std::copy(Insts.begin(), Insts.end(), Instrs.begin() + I);
+     I += Insts.size();
+     loadReg(Instrs[I++], AArch64::X2, AArch64::SP);
+diff --git a/bolt/lib/Target/AArch64/AArch64MCSymbolizer.cpp b/bolt/lib/Target/AArch64/AArch64MCSymbolizer.cpp
+index 28b4fc0..0e0263b 100644
+--- a/bolt/lib/Target/AArch64/AArch64MCSymbolizer.cpp
++++ b/bolt/lib/Target/AArch64/AArch64MCSymbolizer.cpp
+@@ -134,15 +134,17 @@ AArch64MCSymbolizer::adjustRelocation(const Relocation &Rel,
+   // Note that ADRP relaxation described above cannot happen for TLS relocation.
+   // Since TLS relocations may not even have a valid symbol (not supported by
+   // BOLT), we explicitly exclude them from the check.
+-  if (BC.MIB->isADRP(Inst) && Rel.Addend == 0 && !Relocation::isTLS(Rel.Type)) {
+-    ErrorOr<uint64_t> SymbolValue = BC.getSymbolValue(*Rel.Symbol);
+-    assert(SymbolValue && "Symbol value should be set");
+-    const uint64_t SymbolPageAddr = *SymbolValue & ~0xfffULL;
+-
+-    if (SymbolPageAddr == Rel.Value &&
+-        !isPageAddressValidForGOT(SymbolPageAddr)) {
+-      AdjustedRel.Type = ELF::R_AARCH64_ADR_PREL_PG_HI21;
+-      return AdjustedRel;
++  // When the input symbol was unavailable, retain the encoded GOT reference
++  // and let FixRelaxationPass handle it using the usual fallback below.
++  if (BC.MIB->isADRP(Inst) && Rel.Addend == 0 && Rel.Symbol &&
++      !Relocation::isTLS(Rel.Type)) {
++    if (ErrorOr<uint64_t> SymbolValue = BC.getSymbolValue(*Rel.Symbol)) {
++      const uint64_t SymbolPageAddr = *SymbolValue & ~0xfffULL;
++      if (SymbolPageAddr == Rel.Value &&
++          !isPageAddressValidForGOT(SymbolPageAddr)) {
++        AdjustedRel.Type = ELF::R_AARCH64_ADR_PREL_PG_HI21;
++        return AdjustedRel;
++      }
+     }
+   }
+ 

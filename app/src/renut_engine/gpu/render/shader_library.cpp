@@ -4,6 +4,7 @@
 #include "renut_engine/gpu/render/shader_library.h"
 
 #include <algorithm>
+#include <rex/cold_sort.h>  // port 1499
 #include <atomic>
 #include <filesystem>
 #include <fstream>
@@ -63,7 +64,63 @@ const uint8_t *Decompress(DecompressedCache &cache, const uint8_t *compressed,
 std::mutex g_capture_mutex;
 std::unordered_set<uint64_t> g_captured;  // CaptureMissingShader
 
+// banjo-nx (2026-10-22): the table FindShaderEntry searches.
+struct ShaderTable {
+  std::once_flag once;
+  const ShaderCacheEntry *entries = nullptr;
+  size_t count = 0;
+  std::vector<ShaderCacheEntry> merged_entries;
+  std::vector<ShaderVertexInput> merged_inputs;
+  std::vector<ShaderLiteral> merged_literals;
+};
+ShaderTable g_table;
+
+ShaderTable &Table() {
+  std::call_once(g_table.once, [] {
+    ShaderTable &t = g_table;
+    t.entries = g_shaderCacheEntries;
+    t.count = g_shaderCacheEntryCount;
+#if defined(PLUME_DEKO3D)
+    // Not IsDeko3D(): the pipeline list can look shaders up before the device is made (and the Switch build has only
+    // the deko3d back end).
+    if (!banjo::renut_gpu::deko3d::InstalledShaderTable(t.merged_entries, t.merged_inputs, t.merged_literals))
+      return;
+    // The installer's shaders, then the build's own for those its package lacks (the ones the game makes at runtime,
+    // which no installer finds in the game's files), their inputs and literals after the package's.
+    const size_t installed = t.merged_entries.size();
+    for (size_t i = 0; i < g_shaderCacheEntryCount; ++i) {
+      ShaderCacheEntry e = g_shaderCacheEntries[i];
+      const auto begin = t.merged_entries.begin(), end = begin + installed;
+      const auto it = std::lower_bound(begin, end, e.hash,
+                                       [](const ShaderCacheEntry &a, uint64_t h) { return a.hash < h; });
+      if (it != end && it->hash == e.hash)
+        continue;
+      const uint32_t inputs = uint32_t(t.merged_inputs.size()), literals = uint32_t(t.merged_literals.size());
+      t.merged_inputs.insert(t.merged_inputs.end(), g_shaderVertexInputs + e.vertexInputOffset,
+                             g_shaderVertexInputs + e.vertexInputOffset + e.vertexInputCount);
+      t.merged_literals.insert(t.merged_literals.end(), g_shaderLiterals + e.literalOffset,
+                               g_shaderLiterals + e.literalOffset + e.literalCount);
+      e.vertexInputOffset = inputs;
+      e.literalOffset = literals;
+      t.merged_entries.push_back(e);
+    }
+    const size_t own = t.merged_entries.size() - installed;
+    rex::ColdSort(t.merged_entries.begin(), t.merged_entries.end(),
+              [](const ShaderCacheEntry &a, const ShaderCacheEntry &b) { return a.hash < b.hash; });
+    t.entries = t.merged_entries.data();
+    t.count = t.merged_entries.size();
+    g_activeShaderVertexInputs = t.merged_inputs.data();
+    g_activeShaderLiterals = t.merged_literals.data();
+    RGPU_INFO("Shader table: {} shaders from the installed package, {} of this build's own", installed, own);
+#endif
+  });
+  return g_table;
+}
+
 } // namespace
+
+const ShaderVertexInput *g_activeShaderVertexInputs = g_shaderVertexInputs;
+const ShaderLiteral *g_activeShaderLiterals = g_shaderLiterals;
 
 uint64_t HashShaderContainer(const uint8_t *container) {
   const auto *header = reinterpret_cast<const d3d::ShaderContainer *>(container);
@@ -81,8 +138,9 @@ const ShaderCacheEntry *FindShaderEntry(uint64_t hash) {
     }
     return nullptr;
   }
-  const ShaderCacheEntry *begin = g_shaderCacheEntries;
-  const ShaderCacheEntry *end = begin + g_shaderCacheEntryCount;
+  const ShaderTable &table = Table();
+  const ShaderCacheEntry *begin = table.entries;
+  const ShaderCacheEntry *end = begin + table.count;
   const ShaderCacheEntry *it = std::lower_bound(
       begin, end, hash, [](const ShaderCacheEntry &e, uint64_t h) { return e.hash < h; });
   return (it != end && it->hash == hash) ? it : nullptr;
@@ -166,6 +224,15 @@ uint64_t ShaderCacheHostBytes() {
   return g_decompressed_bytes.load(std::memory_order_relaxed);
 }
 
+// Port 1087 (BAO-NX, 2026-12-26; reworked): a missing shader an earlier run saved already is not written again. The
+// captures were only kept apart within a run, and each one creates a file on the SD card (about 30 ms) on the thread that
+// loads the shader: 560 missing shaders cost a level load 16 s of writes in every run. The peer listed the folder once and
+// took every name for a whole file; here the file must have the container's size, so one cut short by a crash is written
+// again, and nothing is listed (a folder of thousands).
+REXCVAR_DEFINE_BOOL(renut_shader_capture_keep, true, "Nuts&Bolts/Graphics",
+                    "A shader missing from the shader cache that an earlier run captured already (a file of its name and "
+                    "size in renut_shader_capture_dir) is not written again. false: written once every run");
+
 void CaptureMissingShader(const uint8_t *container, bool pixel_shader, uint64_t hash) {
   std::lock_guard lock(g_capture_mutex);
   if (!g_captured.insert(hash).second)
@@ -179,6 +246,14 @@ void CaptureMissingShader(const uint8_t *container, bool pixel_shader, uint64_t 
       dir / fmt::format("{}_{:016x}.bin", pixel_shader ? "ps" : "vs", hash);
 
   std::error_code ec;
+  if (REXCVAR_GET(renut_shader_capture_keep)) {  // port 1087
+    if (const auto saved = std::filesystem::file_size(path, ec); !ec && size != 0 && saved == size) {
+      RGPU_WARN("Shader {:016X} is not in the shader cache: an earlier run captured it to {}, the next build adds it",
+                hash, path.string());
+      return;
+    }
+    ec.clear();
+  }
   std::filesystem::create_directories(dir, ec);
   std::ofstream out(path, std::ios::binary);
   if (out)

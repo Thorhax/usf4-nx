@@ -12,8 +12,16 @@
 #include <algorithm>
 
 #include <rex/assert.h>
+#include <rex/cvar.h>
 #include <rex/filesystem/wildcard.h>
 #include <rex/string.h>
+
+// deadpool-nx (v1.0.1, 25a2e309). Off: the Xbox 360 kernel's own rule for "*.*" is not confirmed (Win32's FindFirstFile
+// matches every name with it).
+REXCVAR_DEFINE_BOOL(deadpool_wildcard_star_dot_star, false, "Filesystem",
+                    "deadpool-nx: a directory query's \"*.*\" matches every name, also one without a dot, and a "
+                    "trailing \"*.*\" matches as \"*\" (Win32's rule). false: \"*.*\" needs a dot in the name, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 namespace rex::filesystem {
 
@@ -62,21 +70,37 @@ bool WildcardRule::Check(const std::string_view lower, std::string::size_type* o
   return false;
 }
 
-void WildcardEngine::PreparePattern(const std::string_view pattern) {
+void WildcardEngine::PreparePattern(const std::string_view pattern_in) {
   rules_.clear();
 
+  std::string_view pattern = pattern_in;
+  static const bool star_dot_star = REXCVAR_GET(deadpool_wildcard_star_dot_star);
+  if (star_dot_star) {
+    // deadpool-nx: "*.*" (and a trailing ".*" after '*') also matches names without a dot.
+    if (pattern == "*.*") {
+      return;
+    }
+    while (pattern.size() >= 3 && pattern.compare(pattern.size() - 3, 3, "*.*") == 0) {
+      pattern.remove_suffix(2);
+    }
+  }
+
+  // Port 1505 (host code round, 2026-12-27): a rule made in the list, in one place (a copy of the text and a rule beside it
+  // before, three times).
+  const auto add = [this](std::string_view text, const WildcardFlags& with) __attribute__((noinline)) {
+    rules_.emplace_back(text, with);
+  };
   WildcardFlags flags(WildcardFlags::FIRST);
   size_t n = 0;
   size_t last = 0;
   while ((n = pattern.find_first_of("*?", last)) != pattern.npos) {
     if (last != n) {
-      std::string str_str(pattern.substr(last, n - last));
-      rules_.push_back(WildcardRule(str_str, flags));
+      add(pattern.substr(last, n - last), flags);
     }
     if (pattern[n] == '?') {
       auto end = pattern.find_first_not_of('?', n + 1);
       auto count = end == pattern.npos ? (pattern.size() - n) : (end - n);
-      rules_.push_back(WildcardRule(pattern.substr(n, count), WildcardFlags::ANY));
+      add(pattern.substr(n, count), WildcardFlags::ANY);
       last = n + count;
     } else if (pattern[n] == '*') {
       last = n + 1;
@@ -86,9 +110,7 @@ void WildcardEngine::PreparePattern(const std::string_view pattern) {
     flags = WildcardFlags();
   }
   if (last != pattern.size()) {
-    std::string str_str(pattern.substr(last));
-    rules_.push_back(
-        WildcardRule(str_str, last ? WildcardFlags::LAST : WildcardFlags::FIRST_AND_LAST));
+    add(pattern.substr(last), last ? WildcardFlags::LAST : WildcardFlags::FIRST_AND_LAST);
   }
 }
 

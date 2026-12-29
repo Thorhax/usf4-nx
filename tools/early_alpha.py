@@ -184,6 +184,11 @@ class Parser:
                     return ('tern', args[0], args[1], args[2])
                 if v == 'banjoSel0' and len(args) == 2:
                     return ('tern', args[0], ('num', '0.0'), args[1])
+                # Port 612's products (shader_common.h renutXMul / renutXDot, the Xenos' 0 * anything = 0): a product
+                # ('*z') and a dot ('renutXDot', then a 'dot' node with a fourth element) that are written back as the
+                # macros and evaluated in the Xenos' rule, so a copy sees the products as before port 612.
+                if v == 'renutXMul' and len(args) == 2:
+                    return ('bin', '*z', args[0], args[1])
                 return ('call', v, tuple(args))
             m = re.fullmatch(r'__C(\d+)', v)
             if m:
@@ -243,13 +248,15 @@ def width(n):
         f, args = n[1], n[2]
         if f in FETCHES:
             return 4 if f != 'getWeights2D' else 2
-        if f in ('dot', 'max4', 'BANJO_BOOL'):
+        if f in ('dot', 'renutXDot', 'max4', 'BANJO_BOOL'):  # port 612: renutXDot
             return 1
         if f in CONSTRUCTORS:
             if sum(width(a) for a in args) != CONSTRUCTORS[f] and not (len(args) == 1 and width(args[0]) == 1):
                 raise Unsupported('constructor')
             return CONSTRUCTORS[f]
         if f in COMPONENTWISE:
+            if not args:  # port 636 (nier-nx 45ef8b97): max() of nothing stopped the tool
+                raise Unsupported('call without arguments')
             return max(width(a) for a in args)
         return 4  # an unknown call (cube, dst, ...): opaque, never copied
     raise Unsupported('node ' + t)
@@ -285,12 +292,15 @@ def comp(n, i):
             if len(args) != 1 or args[0][0] != 'num':
                 raise Unsupported('BANJO_BOOL')
             return ('bb', int(args[0][1]))
-        if f == 'dot':
+        if f in ('dot', 'renutXDot'):
+            if len(args) != 2:
+                raise Unsupported('dot arguments')
             a, b = args
             w = width(a)
             if width(b) != w:
                 raise Unsupported('dot widths')
-            return ('dot', tuple(comp(a, j) for j in range(w)), tuple(comp(b, j) for j in range(w)))
+            node = ('dot', tuple(comp(a, j) for j in range(w)), tuple(comp(b, j) for j in range(w)))
+            return node + ('z',) if f == 'renutXDot' else node  # port 612: the Xenos rule's mark
         if f == 'max4':
             return ('max4', tuple(bc(args[0], j) for j in range(4)))
         if f in CONSTRUCTORS:
@@ -407,6 +417,8 @@ def emit(s):
     if t == 'bin':
         if s[1] in ('&&', '||'):  # no short-circuit branch (see banjoSel in shader_common.h)
             return f'{"banjoAnd" if s[1] == "&&" else "banjoOr"}({emit(s[2])}, {emit(s[3])})'
+        if s[1] == '*z':  # port 612
+            return f'renutXMul({emit(s[2])}, {emit(s[3])})'
         return f'({emit(s[2])} {s[1]} {emit(s[3])})'
     if t == 'tern':
         return f'banjoSel({emit(s[1])}, {emit(s[2])}, {emit(s[3])})'
@@ -414,9 +426,12 @@ def emit(s):
         return f'{s[1]}({", ".join(emit(a) for a in s[2])})'
     if t == 'dot':
         w = len(s[1])
+        xenos = len(s) > 3  # port 612: renutXDot's
         if w == 1:
+            if xenos:
+                return f'renutXMul({emit(s[1][0])}, {emit(s[2][0])})'
             return f'({emit(s[1][0])} * {emit(s[2][0])})'
-        return (f'dot(float{w}({", ".join(emit(a) for a in s[1])}), '
+        return (f'{"renutXDot" if xenos else "dot"}(float{w}({", ".join(emit(a) for a in s[1])}), '
                 f'float{w}({", ".join(emit(a) for a in s[2])}))')
     if t == 'max4':
         return f'max4(float4({", ".join(emit(a) for a in s[1])}))'
@@ -757,7 +772,7 @@ class Ctx:
 def zero_rule(s, name, node, ctx):
     """The guards under which this product is +-0, for a constant factor times a finite value that depends on a
     texture fetch (only those can move the early point), or None."""
-    if node[0] != 'bin' or node[1] != '*' or s.pre is None:
+    if node[0] != 'bin' or node[1] not in ('*', '*z') or s.pre is None:  # port 612: the Xenos product
         return None
     if ctx.allowed is not None and (s.line, name) not in ctx.allowed:
         return None
@@ -869,7 +884,7 @@ def sign_safe(s, tainted):
     if t == 'un':
         return s[1] == '-' and sign_safe(s[2], tainted) or s[1] == '!' and sign_safe(s[2], tainted)
     if t == 'bin':
-        if s[1] in ('+', '-', '*') or s[1] in COMPARISONS or s[1] in ('&&', '||'):
+        if s[1] in ('+', '-', '*', '*z') or s[1] in COMPARISONS or s[1] in ('&&', '||'):  # port 612: the Xenos product
             return sign_safe(s[2], tainted) and sign_safe(s[3], tainted)
         return False
     if t == 'tern':
@@ -1021,6 +1036,8 @@ class Run:
                     return np.float32(a - b)
                 if op == '*':
                     return np.float32(a * b)
+                if op == '*z':  # port 612: the Xenos rule
+                    return np.float32(0.0) if a == 0 or b == 0 else np.float32(a * b)
                 if op == '/':
                     return np.float32(a / b)
                 return np.float32(1.0 if {'==': a == b, '!=': a != b, '<': a < b, '<=': a <= b, '>': a > b,
@@ -1029,8 +1046,10 @@ class Run:
                 return self.ev(s[2]) if self.ev(s[1]) != 0 else self.ev(s[3])
             if t == 'dot':
                 acc = np.float32(0.0)
+                xenos = len(s) > 3  # port 612: renutXDot's products in the Xenos rule
                 for j, (x, y) in enumerate(zip(s[1], s[2])):
-                    p = np.float32(self.ev(x) * self.ev(y))
+                    a, b = self.ev(x), self.ev(y)
+                    p = np.float32(0.0) if xenos and (a == 0 or b == 0) else np.float32(a * b)
                     acc = p if j == 0 else np.float32(acc + p)
                 return acc
             if t == 'max4':

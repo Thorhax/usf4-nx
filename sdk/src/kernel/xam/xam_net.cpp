@@ -12,17 +12,28 @@
 // Disable warnings about unused parameters for kernel functions
 #pragma GCC diagnostic ignored "-Wunused-parameter"
 
+#include <atomic>
 #include <cstring>
+
+#include <rex/kernel/xam/wsa_wait_rule.h>  // port 605
+#include <mutex>
+#include <unordered_map>
+#include <vector>
 
 #if REX_PLATFORM_MAC
 #include <sys/select.h>
 #endif
 
+#include <rex/cvar.h>
 #include <rex/chrono/clock.h>
+#include <rex/kernel/guest_random.h>  // port 522
 #include <rex/kernel/xam/module.h>
 #include <rex/kernel/xam/private.h>
+#include <rex/kernel/xam/xsession_info.h>  // port 528
 #include <rex/kernel/xboxkrnl/error.h>
 #include <rex/kernel/xboxkrnl/threading.h>
+#include <rex/net/guest_sockaddr.h>  // port 1034
+#include <rex/net/socket.h>
 #include <rex/logging.h>
 #include <rex/hook.h>
 #include <rex/types.h>
@@ -32,6 +43,7 @@
 #include <rex/system/xsocket.h>
 #include <rex/system/xthread.h>
 #include <rex/system/xtypes.h>
+#include "select_set.h"  // port 1222
 
 #if REX_PLATFORM_WIN32
 // NOTE: must be included last as it expects windows.h to already be included.
@@ -44,9 +56,28 @@
 #include <sys/socket.h>
 #endif
 
+REXCVAR_DECLARE(bool, net_offline_sockets);  // system/xsocket.cpp (port 55)
+REXCVAR_DECLARE(bool, net_host_sockaddr_exact);  // system/xsocket.cpp (port 1034)
+// Port 605 (kanelynch-nx, c06723c, 2026-12-06): see NetDll_WSARecvFrom_entry and NetDll_WSAWaitForMultipleEvents_entry.
+REXCVAR_DEFINE_BOOL(net_overlapped_exact, true, "Kernel",
+                    "XNet as on the console: on an offline socket (net_offline_sockets) an overlapped WSARecvFrom is "
+                    "pending until a datagram arrives and WSAGetOverlappedResult completes it, an overlapped WSASendTo "
+                    "completes at once, getsockname answers, and WSAWaitForMultipleEvents waits for any event when "
+                    "fWaitAll is false, takes its milliseconds as milliseconds and returns the event's index or "
+                    "WSA_WAIT_TIMEOUT (Kane & Lynch's System Link host hung on each). false: as before (the receive "
+                    "fails, the two exports are stubs, the wait as it was)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// Port 2074 (tf2rotf-nx): select_set.h.
+REXCVAR_DEFINE_BOOL(net_select_empty_invalid, true, "Kernel",
+                    "NetDll_select with no socket in any set answers -1 with WSAEINVAL at once, as Winsock does. false: "
+                    "the host's select is asked (on the Switch it sleeps for the time given, with none for ever)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DECLARE(bool, mw3_xgi_session_info);  // kernel/xam/apps/xgi_app.cpp (port 528)
+
 namespace rex {
 namespace kernel {
 namespace xam {
+REXCVAR_DECLARE(bool, guest_network);  // below, in this namespace (port 528 reads it above its definition)
 using namespace rex::system;
 using namespace rex::system::xam;
 
@@ -231,9 +262,15 @@ u32 NetDll_XNetGetOpt_entry(u32 one, u32 option_id, mapped_void buffer_ptr,
 }
 
 u32 NetDll_XNetRandom_entry(u32 caller, mapped_void buffer_ptr, u32 length) {
-  // For now, constant values.
-  // This makes replicating things easier.
-  std::memset(buffer_ptr, 0xBB, length);
+  // Port 522 (lp3-nx, 2026-11-30; rex/kernel/guest_random.h): random bytes, as the console and Xenia give. The constant
+  // fill (kept with lp3_guest_random off) gave every GUID the game made (UE3's appCreateGuid) the same value.
+  if (!buffer_ptr || !length)
+    return 0;
+  if (rex::kernel::GuestRandomOn())
+    rex::kernel::FillGuestRandom(static_cast<void *>(buffer_ptr), length);
+  else
+    std::memset(buffer_ptr, 0xBB, length);
+  rex::memory::MarkExportWrite(buffer_ptr.host_address(), length);  // port 1737
 
   return 0;
 }
@@ -295,23 +332,180 @@ u32 NetDll_WSAGetLastError_entry() {
   return XThread::GetLastError();
 }
 
-u32 NetDll_WSARecvFrom_entry(u32 caller, u32 socket, ppc_ptr_t<XWSABUF> buffers_ptr,
-                             u32 buffer_count, mapped_u32 num_bytes_recv, mapped_u32 flags_ptr,
-                             ppc_ptr_t<XSOCKADDR_IN> from_addr,
-                             ppc_ptr_t<XWSAOVERLAPPED> overlapped_ptr,
-                             mapped_void completion_routine_ptr) {
-  if (overlapped_ptr) {
-    // auto evt = REX_KERNEL_OBJECTS()->LookupObject<XEvent>(
-    //    overlapped_ptr->event_handle);
+// kanelynch-nx (2026-12-06): Fragile Alliance's System Link (Kane & Lynch's network layer, sub_829BDF50) receives
+// with an overlapped WSARecvFrom and polls WSAGetOverlappedResult (fWait FALSE) each frame. The export had no lpFromlen
+// (its "overlapped" was the from-length pointer), always failed with no error set, and WSAGetOverlappedResult was a
+// stub: the host's lobby hung. Now, on an offline socket (net_offline_sockets): a datagram already queued completes
+// the call at once; otherwise the call is pending (WSA_IO_PENDING) and each WSAGetOverlappedResult takes the next
+// datagram that arrived, or reports WSA_IO_INCOMPLETE. Host sockets keep the old behaviour (-1).
+namespace {
+constexpr uint32_t kWsaIoIncomplete = 996, kWsaIoPending = 997, kWsaENotSock = 0x2736;
+constexpr uint32_t kStatusPending = 0x103;
 
-    // if (evt) {
-    //  //evt->Set(0, false);
-    //}
+struct PendingRecv {
+  uint32_t socket = 0;
+  std::vector<std::pair<uint32_t, uint32_t>> buffers;  // guest address, length
+  uint32_t from = 0, from_len = 0, flags = 0;
+};
+std::mutex g_pending_mutex;
+std::unordered_map<uint32_t, PendingRecv> g_pending;  // by the guest OVERLAPPED's address
+
+// Takes the socket's next queued datagram into the call's buffers; -1 when none is there.
+int TakeDatagram(XSocket* socket, const PendingRecv& call) {
+  uint32_t total = 0;
+  for (const auto& b : call.buffers) total += b.second;
+  std::vector<uint8_t> data(std::max<uint32_t>(total, 1));
+  N_XSOCKADDR_IN from{};
+  const int got = socket->RecvFromNoWait(data.data(), total, &from);
+  if (got < 0) {
+    return -1;
   }
+  uint32_t offset = 0;
+  for (const auto& b : call.buffers) {
+    if (offset >= uint32_t(got)) break;
+    const uint32_t n = std::min(b.second, uint32_t(got) - offset);
+    uint8_t* const to = REX_KERNEL_MEMORY()->TranslateVirtual(b.first);
+    std::memcpy(to, data.data() + offset, n);
+    rex::memory::MarkExportWrite(to, n);  // port 1737
+    offset += n;
+  }
+  if (call.from) {
+    auto* out = REX_KERNEL_MEMORY()->TranslateVirtual<XSOCKADDR_IN*>(call.from);
+    out->sin_family = from.sin_family;
+    out->sin_port = from.sin_port;
+    out->sin_addr = from.sin_addr;
+    std::memset(out->x_sin_zero, 0, sizeof(out->x_sin_zero));
+  }
+  if (call.from_len) {
+    memory::store_and_swap<uint32_t>(REX_KERNEL_MEMORY()->TranslateVirtual(call.from_len),
+                                     uint32_t(sizeof(XSOCKADDR_IN)));
+  }
+  if (call.flags) {
+    memory::store_and_swap<uint32_t>(REX_KERNEL_MEMORY()->TranslateVirtual(call.flags), 0u);
+  }
+  return got;
+}
 
-  // we're not going to be receiving packets any time soon
-  // return error so we don't wait on that - Cancerous
+void CompleteOverlapped(XWSAOVERLAPPED* overlapped, uint32_t bytes) {
+  overlapped->internal = 0;
+  overlapped->internal_high = bytes;
+  if (overlapped->event_handle) {
+    xboxkrnl::xeNtSetEvent(overlapped->event_handle, nullptr);
+  }
+}
+
+// Port 605 (hardened): a pending receive is taken out of the map while one thread takes its datagram, and put back when
+// none was there (unless the game issued another receive on that OVERLAPPED meanwhile): the poll below and the game's
+// own WSAGetOverlappedResult never both take a datagram for one receive.
+bool ClaimPending(uint32_t overlapped_addr, PendingRecv &out) {
+  std::lock_guard<std::mutex> lock(g_pending_mutex);
+  auto it = g_pending.find(overlapped_addr);
+  if (it == g_pending.end()) return false;
+  out = std::move(it->second);
+  g_pending.erase(it);
+  return true;
+}
+void Unclaim(uint32_t overlapped_addr, PendingRecv &&call) {
+  std::lock_guard<std::mutex> lock(g_pending_mutex);
+  g_pending.emplace(overlapped_addr, std::move(call));  // (kept if a new receive replaced it)
+}
+
+// Completes every pending overlapped receive whose socket has a datagram queued (setting its event). A receive whose
+// socket is gone is dropped (WSAGetOverlappedResult then reports it as not pending).
+void PollPendingReceives() {
+  std::vector<uint32_t> addrs;
+  {
+    std::lock_guard<std::mutex> lock(g_pending_mutex);
+    if (g_pending.empty()) return;
+    for (const auto &entry : g_pending) addrs.push_back(entry.first);
+  }
+  for (const uint32_t overlapped_addr : addrs) {
+    PendingRecv call;
+    if (!ClaimPending(overlapped_addr, call)) continue;
+    auto socket = REX_KERNEL_OBJECTS()->LookupObject<XSocket>(call.socket);
+    if (!socket) continue;
+    const int got = TakeDatagram(socket.get(), call);
+    if (got < 0) {
+      Unclaim(overlapped_addr, std::move(call));
+      continue;
+    }
+    CompleteOverlapped(REX_KERNEL_MEMORY()->TranslateVirtual<XWSAOVERLAPPED*>(overlapped_addr), uint32_t(got));
+  }
+}
+bool OverlappedExactOn() {
+  static const bool on = REXCVAR_GET(net_overlapped_exact);
+  return on;
+}
+}  // namespace
+
+u32 NetDll_WSARecvFrom_entry(u32 caller, u32 socket_handle, ppc_ptr_t<XWSABUF> buffers_ptr,
+                             u32 buffer_count, mapped_u32 num_bytes_recv, u32 flags_ptr,
+                             u32 from_addr, u32 from_len_ptr, ppc_ptr_t<XWSAOVERLAPPED> overlapped_ptr,
+                             mapped_void completion_routine_ptr) {
+  auto socket = REX_KERNEL_OBJECTS()->LookupObject<XSocket>(socket_handle);
+  if (!socket) {
+    XThread::SetLastError(kWsaENotSock);
+    return -1;
+  }
+  if (!socket->offline() || !OverlappedExactOn()) {  // port 605: false, as before on every socket
+    // we're not going to be receiving packets any time soon
+    // return error so we don't wait on that - Cancerous
+    return -1;
+  }
+  PendingRecv call;
+  call.socket = socket_handle;
+  call.from = from_addr;
+  call.from_len = from_len_ptr;
+  call.flags = flags_ptr;
+  for (uint32_t i = 0; i < buffer_count; i++) {
+    call.buffers.emplace_back(uint32_t(buffers_ptr[i].buf_ptr), uint32_t(buffers_ptr[i].len));
+  }
+  const int got = TakeDatagram(socket.get(), call);
+  if (got >= 0) {
+    if (num_bytes_recv) *num_bytes_recv = uint32_t(got);
+    if (overlapped_ptr) CompleteOverlapped(overlapped_ptr, uint32_t(got));
+    return 0;
+  }
+  if (!overlapped_ptr) {
+    XThread::SetLastError(socket->last_error() ? socket->last_error() : 10035);  // WSAEWOULDBLOCK
+    return -1;
+  }
+  overlapped_ptr->internal = kStatusPending;
+  overlapped_ptr->internal_high = 0;
+  {
+    std::lock_guard<std::mutex> lock(g_pending_mutex);
+    g_pending[overlapped_ptr.guest_address()] = std::move(call);
+  }
+  XThread::SetLastError(kWsaIoPending);
   return -1;
+}
+
+u32 NetDll_WSAGetOverlappedResult_entry(u32 caller, u32 socket_handle, ppc_ptr_t<XWSAOVERLAPPED> overlapped_ptr,
+                                        mapped_u32 bytes_ptr, u32 wait, mapped_u32 flags_ptr) {
+  if (!OverlappedExactOn())
+    return 0;  // port 605: false, the stub's answer
+  if (!overlapped_ptr) {
+    XThread::SetLastError(10014);  // WSAEFAULT
+    return 0;
+  }
+  PendingRecv call;
+  if (ClaimPending(overlapped_ptr.guest_address(), call)) {
+    auto socket = REX_KERNEL_OBJECTS()->LookupObject<XSocket>(call.socket);
+    const int got = socket ? TakeDatagram(socket.get(), call) : -1;
+    if (got < 0) {
+      XThread::SetLastError(socket ? kWsaIoIncomplete : 995);  // WSA_OPERATION_ABORTED once it is closed
+      if (socket)
+        Unclaim(overlapped_ptr.guest_address(), std::move(call));
+      return 0;
+    }
+    CompleteOverlapped(overlapped_ptr, uint32_t(got));
+  } else if (overlapped_ptr->internal == kStatusPending) {
+    XThread::SetLastError(kWsaIoIncomplete);
+    return 0;
+  }
+  if (bytes_ptr) *bytes_ptr = uint32_t(overlapped_ptr->internal_high);
+  if (flags_ptr) *flags_ptr = 0;
+  return 1;
 }
 
 // If the socket is a VDP socket, buffer 0 is the game data length, and buffer 1
@@ -320,7 +514,6 @@ u32 NetDll_WSASendTo_entry(u32 caller, u32 socket_handle, ppc_ptr_t<XWSABUF> buf
                            u32 num_buffers, mapped_u32 num_bytes_sent, u32 flags,
                            ppc_ptr_t<XSOCKADDR_IN> to_ptr, u32 to_len,
                            ppc_ptr_t<XWSAOVERLAPPED> overlapped, mapped_void completion_routine) {
-  assert(!overlapped);
   assert(!completion_routine);
 
   auto socket = REX_KERNEL_OBJECTS()->LookupObject<XSocket>(socket_handle);
@@ -348,36 +541,87 @@ u32 NetDll_WSASendTo_entry(u32 caller, u32 socket_handle, ppc_ptr_t<XWSABUF> buf
   N_XSOCKADDR_IN native_to(to_ptr);
   socket->SendTo(combined_buffer_mem.data(), combined_buffer_size, flags, &native_to, to_len);
 
-  // TODO: Instantly complete overlapped
+  // kanelynch-nx (2026-12-06): the send is done at once, so an overlapped one completes here (port 605's key).
+  if (OverlappedExactOn()) {
+    if (num_bytes_sent) *num_bytes_sent = combined_buffer_size;
+    if (overlapped) CompleteOverlapped(overlapped, combined_buffer_size);
+  }
 
   return 0;
 }
 
+// kanelynch-nx (2026-12-06): the address a socket is bound to (Fragile Alliance's System Link asks after bind).
+u32 NetDll_getsockname_entry(u32 caller, u32 socket_handle, ppc_ptr_t<XSOCKADDR_IN> name_ptr, mapped_u32 namelen_ptr) {
+  if (!OverlappedExactOn())
+    return 0;  // port 605: false, the stub's answer
+  auto socket = REX_KERNEL_OBJECTS()->LookupObject<XSocket>(socket_handle);
+  if (!socket) {
+    XThread::SetLastError(kWsaENotSock);
+    return -1;
+  }
+  if (name_ptr) {
+    name_ptr->sin_family = 2;  // AF_INET
+    name_ptr->sin_port = socket->bound_port();
+    name_ptr->sin_addr = 0;  // INADDR_ANY
+    std::memset(name_ptr->x_sin_zero, 0, sizeof(name_ptr->x_sin_zero));
+  }
+  if (namelen_ptr) *namelen_ptr = uint32_t(sizeof(XSOCKADDR_IN));
+  return 0;
+}
+
+// kanelynch-nx (2026-12-06): as Winsock has it. Before, fWaitAll went to NT's wait type as it was (NT: 0 = all,
+// 1 = any, so "any of 8" waited for all 8: Fragile Alliance's host hung), the milliseconds were passed as an NT time
+// (100 ns units, an absolute time when positive) and every outcome returned 0 (WSA_WAIT_EVENT_0). Now: the index of
+// the event that ended the wait, WSA_WAIT_TIMEOUT (258) or WSA_WAIT_IO_COMPLETION (192); the wait goes in 10 ms
+// slices, and before each the offline sockets' pending overlapped receives take what has arrived (which sets their
+// events: a datagram another thread sent while this one waits).
 u32 NetDll_WSAWaitForMultipleEvents_entry(u32 num_events, mapped_u32 events, u32 wait_all,
                                           u32 timeout, u32 alertable) {
-  if (num_events > 64) {
+  if (!OverlappedExactOn()) {  // port 605: false, the wait as before
+    if (num_events > 64) {
+      XThread::SetLastError(87);  // ERROR_INVALID_PARAMETER
+      return ~0u;
+    }
+    uint64_t timeout_wait = (uint64_t)timeout;
+    X_STATUS result = 0;
+    do {
+      result = xboxkrnl::xeNtWaitForMultipleObjectsEx(num_events, events, wait_all, 1, alertable,
+                                                      timeout != -1 ? &timeout_wait : nullptr);
+    } while (result == X_STATUS_ALERTED);
+    if (XFAILED(result)) {
+      uint32_t error = xboxkrnl::xeRtlNtStatusToDosError(result);
+      XThread::SetLastError(error);
+      return ~0u;
+    }
+    return 0;
+  }
+  if (num_events == 0 || num_events > 64) {
     XThread::SetLastError(87);  // ERROR_INVALID_PARAMETER
     return ~0u;
   }
-
-  uint64_t timeout_wait = (uint64_t)timeout;
-
-  X_STATUS result = 0;
-  do {
-    result = xboxkrnl::xeNtWaitForMultipleObjectsEx(num_events, events, wait_all, 1, alertable,
-                                                    timeout != -1 ? &timeout_wait : nullptr);
-  } while (result == X_STATUS_ALERTED);
-
-  if (XFAILED(result)) {
-    uint32_t error = xboxkrnl::xeRtlNtStatusToDosError(result);
-    XThread::SetLastError(error);
-    return ~0u;
+  // Port 605: rex/kernel/xam/wsa_wait_rule.h (tools/tests/wsa_wait_rule_test.cpp).
+  namespace ww = wsa_wait;
+  static_assert(ww::kStatusTimeout == X_STATUS_TIMEOUT && ww::kStatusAlerted == X_STATUS_ALERTED &&
+                ww::kStatusUserApc == X_STATUS_USER_APC);
+  const bool forever = timeout == ww::kInfinite;
+  uint32_t left_ms = timeout;
+  for (;;) {
+    PollPendingReceives();
+    const uint32_t slice_ms = ww::SliceMs(forever, left_ms);
+    uint64_t nt_timeout = static_cast<uint64_t>(-static_cast<int64_t>(slice_ms) * 10000);
+    const X_STATUS result = xboxkrnl::xeNtWaitForMultipleObjectsEx(num_events, events, ww::NtWaitType(wait_all), 1,
+                                                                   alertable, &nt_timeout);
+    const ww::Step step = ww::OnStatus(uint32_t(result), forever, left_ms, slice_ms);
+    if (!step.done)
+      continue;
+    if (step.failed)
+      XThread::SetLastError(xboxkrnl::xeRtlNtStatusToDosError(result));
+    return step.value;
   }
-  return 0;
 }
 
 u32 NetDll_WSACreateEvent_entry() {
-  XEvent* ev = new XEvent(REX_KERNEL_STATE());
+  auto ev = object_ref<XEvent>(new XEvent(REX_KERNEL_STATE()));
   ev->Initialize(true, false);
   return ev->handle();
 }
@@ -492,8 +736,12 @@ u32 NetDll_XNetInAddrToXnAddr_entry(u32 caller, mapped_void in_addr, ppc_ptr_t<X
 
 // https://www.google.com/patents/WO2008112448A1?cl=en
 // Reserves a port for use by system link
+// Port 528 (mw3-nx): with the game's sockets on (guest_network, or port 55's net_offline_sockets), a cable is in:
+// the port is reserved, the link is up and QoS listening succeeds. Both keys off (the default): as before.
+static bool NetSocketsOn() { return REXCVAR_GET(guest_network) || REXCVAR_GET(net_offline_sockets); }
+
 u32 NetDll_XNetSetSystemLinkPort_entry(u32 caller, u32 port) {
-  return 1;
+  return NetSocketsOn() ? 0 : 1;
 }
 
 // https://github.com/ILOVEPIE/Cxbx-Reloaded/blob/master/src/CxbxKrnl/EmuXOnline.h#L39
@@ -506,6 +754,9 @@ struct XEthernetStatus {
 };
 
 u32 NetDll_XNetGetEthernetLinkStatus_entry(u32 caller) {
+  if (NetSocketsOn())  // port 528
+    return XEthernetStatus::XNET_ETHERNET_LINK_ACTIVE | XEthernetStatus::XNET_ETHERNET_LINK_100MBPS |
+           XEthernetStatus::XNET_ETHERNET_LINK_FULL_DUPLEX;
   return 0;
 }
 
@@ -559,7 +810,49 @@ u32 NetDll_XNetQosRelease_entry(u32 caller, ppc_ptr_t<XNQOS> qos) {
 
 u32 NetDll_XNetQosListen_entry(u32 caller, mapped_void id, mapped_void data, u32 data_size, u32 r7,
                                u32 flags) {
-  return X_ERROR_FUNCTION_FAILED;
+  return NetSocketsOn() ? 0 : X_ERROR_FUNCTION_FAILED;  // port 528
+}
+
+// Port 528 (mw3-nx; the SDK had stubs): XNetCreateKey makes a system-link XNKID and a key (random with port 522's
+// generator on), XNetRegisterKey / XNetUnregisterKey succeed, XNetQosGetListenStats gives zero counts. With
+// mw3_xgi_session_info off, CreateKey writes nothing (the stub's success, as before).
+u32 NetDll_XNetCreateKey_entry(u32 caller, mapped_void xnkid_ptr, mapped_void xnkey_ptr) {
+  static const bool on = REXCVAR_GET(mw3_xgi_session_info);
+  if (!on)
+    return 0;
+  static std::atomic<uint64_t> s_next_key{1};
+  const uint64_t id = s_next_key.fetch_add(1, std::memory_order_relaxed);
+  if (xnkid_ptr)
+    rex::kernel::xam::MakeSystemLinkXnkid(static_cast<uint8_t *>(static_cast<void *>(xnkid_ptr)), id);
+  if (xnkey_ptr) {
+    uint8_t key[16];
+    if (rex::kernel::GuestRandomOn()) {
+      rex::kernel::FillGuestRandom(key, sizeof(key));
+    } else {
+      for (int i = 0; i < 16; ++i)
+        key[i] = uint8_t(0x5Au ^ ((id + uint64_t(i) * 19u) & 0xFFu));  // mw3-nx's fixed key
+    }
+    rex::kernel::xam::NonZeroKey(key);
+    std::memcpy(static_cast<void *>(xnkey_ptr), key, sizeof(key));
+  }
+  return 0;
+}
+
+u32 NetDll_XNetRegisterKey_entry(u32 caller, mapped_void xnkid_ptr, mapped_void xnkey_ptr) { return 0; }
+
+u32 NetDll_XNetUnregisterKey_entry(u32 caller, mapped_void xnkid_ptr) { return 0; }
+
+// XNQOSLISTENSTATS: dwSizeOfStruct, then six counts (28 bytes). The counts zeroed, up to the size the title gave
+// (28 when it gave none or one out of range).
+u32 NetDll_XNetQosGetListenStats_entry(u32 caller, mapped_void xnkid_ptr, mapped_void stats_ptr) {
+  if (stats_ptr) {
+    auto *raw = static_cast<uint8_t *>(static_cast<void *>(stats_ptr));
+    uint32_t size = rex::memory::load_and_swap<uint32_t>(raw);
+    if (size < 4 || size > 64)
+      size = 28;
+    std::memset(raw + 4, 0, size - 4);
+  }
+  return 0;
 }
 
 u32 NetDll_inet_addr_entry(mapped_string addr_ptr) {
@@ -578,14 +871,34 @@ u32 NetDll_inet_addr_entry(mapped_string addr_ptr) {
   return rex::byte_swap(addr);
 }
 
+// banjo-nx: the game's own sockets (Xbox Live / system link) open host sockets, and a listening one makes
+// Windows Firewall ask for permission on every new build. With guest_network = false socket() fails with
+// WSAENETDOWN, as on a console with no network cable, and nothing is ever opened on the host.
+REXCVAR_DEFINE_BOOL(guest_network, false, "Kernel",
+                    "Let the game open network sockets (Xbox Live / system link). false = no network, as with the "
+                    "cable unplugged");
+
+// Port 1034 (burnout-nx): after a call on a host socket failed, its Winsock error for the game. False: not known (an offline
+// socket, or net_host_sockaddr_exact off): the caller sets what it set before.
+static bool SetHostSocketError(const XSocket* socket) {
+  if (socket->offline() || !socket->last_error()) return false;
+  XThread::SetLastError(socket->last_error());
+  return true;
+}
+
 u32 NetDll_socket_entry(u32 caller, u32 af, u32 type, u32 protocol) {
-  XSocket* socket = new XSocket(REX_KERNEL_STATE());
+  // port 55: net_offline_sockets gives the game sockets without a host socket (XSocket::Initialize) instead.
+  if (!REXCVAR_GET(guest_network) && !REXCVAR_GET(net_offline_sockets)) {
+    XThread::SetLastError(0x2742);  // WSAENETDOWN
+    return uint32_t(-1);
+  }
+  auto socket = object_ref<XSocket>(new XSocket(REX_KERNEL_STATE()));
   X_STATUS result =
       socket->Initialize(XSocket::AddressFamily((uint32_t)af), XSocket::Type((uint32_t)type),
                          XSocket::Protocol((uint32_t)protocol));
 
   if (XFAILED(result)) {
-    socket->Release();
+    socket->ReleaseHandle();
 
     uint32_t error = xboxkrnl::xeRtlNtStatusToDosError(result);
     XThread::SetLastError(error);
@@ -619,7 +932,7 @@ i32 NetDll_shutdown_entry(u32 caller, u32 socket_handle, i32 how) {
   }
 
   auto ret = socket->Shutdown(how);
-  if (ret == -1) {
+  if (ret == -1 && !SetHostSocketError(socket.get())) {
 #if REX_PLATFORM_WIN32
     uint32_t error_code = WSAGetLastError();
     XThread::SetLastError(error_code);
@@ -640,6 +953,7 @@ u32 NetDll_setsockopt_entry(u32 caller, u32 socket_handle, u32 level, u32 optnam
   }
 
   X_STATUS status = socket->SetOption(level, optname, optval_ptr, optlen);
+  if (XFAILED(status)) SetHostSocketError(socket.get());
   return XSUCCEEDED(status) ? 0 : -1;
 }
 
@@ -653,7 +967,7 @@ u32 NetDll_ioctlsocket_entry(u32 caller, u32 socket_handle, u32 cmd, mapped_void
 
   X_STATUS status = socket->IOControl(cmd, arg_ptr);
   if (XFAILED(status)) {
-    XThread::SetLastError(xboxkrnl::xeRtlNtStatusToDosError(status));
+    if (!SetHostSocketError(socket.get())) XThread::SetLastError(xboxkrnl::xeRtlNtStatusToDosError(status));
     return -1;
   }
 
@@ -672,7 +986,7 @@ u32 NetDll_bind_entry(u32 caller, u32 socket_handle, ppc_ptr_t<XSOCKADDR_IN> nam
   N_XSOCKADDR_IN native_name(name);
   X_STATUS status = socket->Bind(&native_name, namelen);
   if (XFAILED(status)) {
-    XThread::SetLastError(xboxkrnl::xeRtlNtStatusToDosError(status));
+    if (!SetHostSocketError(socket.get())) XThread::SetLastError(xboxkrnl::xeRtlNtStatusToDosError(status));
     return -1;
   }
 
@@ -690,7 +1004,7 @@ u32 NetDll_connect_entry(u32 caller, u32 socket_handle, ppc_ptr_t<XSOCKADDR> nam
   N_XSOCKADDR native_name(name);
   X_STATUS status = socket->Connect(&native_name, namelen);
   if (XFAILED(status)) {
-    XThread::SetLastError(xboxkrnl::xeRtlNtStatusToDosError(status));
+    if (!SetHostSocketError(socket.get())) XThread::SetLastError(xboxkrnl::xeRtlNtStatusToDosError(status));
     return -1;
   }
 
@@ -707,7 +1021,7 @@ u32 NetDll_listen_entry(u32 caller, u32 socket_handle, i32 backlog) {
 
   X_STATUS status = socket->Listen(backlog);
   if (XFAILED(status)) {
-    XThread::SetLastError(xboxkrnl::xeRtlNtStatusToDosError(status));
+    if (!SetHostSocketError(socket.get())) XThread::SetLastError(xboxkrnl::xeRtlNtStatusToDosError(status));
     return -1;
   }
 
@@ -739,6 +1053,7 @@ u32 NetDll_accept_entry(u32 caller, u32 socket_handle, ppc_ptr_t<XSOCKADDR> addr
 
     return new_socket->handle();
   } else {
+    SetHostSocketError(socket.get());
     return -1;
   }
 }
@@ -752,20 +1067,22 @@ struct host_set {
   uint32_t count;
   object_ref<XSocket> sockets[64];
 
-  void Load(const x_fd_set* guest_set) {
-    assert_true(guest_set->fd_count < 64);
-    this->count = guest_set->fd_count;
-    for (uint32_t i = 0; i < this->count; ++i) {
-      auto socket_handle = static_cast<X_HANDLE>(guest_set->fd_array[i]);
-      if (socket_handle == -1) {
-        this->count = i;
-        break;
-      }
-      // Convert from Xenia -> native
-      auto socket = REX_KERNEL_OBJECTS()->LookupObject<XSocket>(socket_handle);
-      assert_not_null(socket);
-      this->sockets[i] = socket;
+  // Port 1222 (select_set.h): false when one of the handles is no socket; WSAENOTSOCK is set then.
+  bool Load(const x_fd_set* guest_set) {
+    this->count = 0;
+    const int taken = LoadSelectSet(
+        guest_set->fd_count, [&](uint32_t i) { return uint32_t(guest_set->fd_array[i]); },
+        [&](uint32_t i, uint32_t handle) {
+          // Convert from Xenia -> native
+          this->sockets[i] = REX_KERNEL_OBJECTS()->LookupObject<XSocket>(handle);
+          return bool(this->sockets[i]);
+        });
+    if (taken < 0) {
+      XThread::SetLastError(0x2736);  // WSAENOTSOCK
+      return false;
     }
+    this->count = uint32_t(taken);
+    return true;
   }
 
   void Store(x_fd_set* guest_set) {
@@ -779,15 +1096,34 @@ struct host_set {
   void Store(fd_set* native_set) {
     FD_ZERO(native_set);
     for (uint32_t i = 0; i < this->count; ++i) {
+      if (!Selectable(this->sockets[i].get())) continue;
       FD_SET(this->sockets[i]->native_handle(), native_set);
     }
+  }
+
+  // Port 1034: a POSIX fd_set is a bit for each descriptor: one without (an offline or closed socket) wrote outside it.
+  static bool Selectable([[maybe_unused]] const XSocket* socket) {
+#if REX_PLATFORM_WIN32
+    return true;  // an array of handles: select says no itself, as before
+#else
+    return socket->native_handle() < uint64_t(FD_SETSIZE);
+#endif
+  }
+
+  int Highest(int so_far) const {
+    for (uint32_t i = 0; i < this->count; ++i) {
+      if (Selectable(this->sockets[i].get())) {
+        so_far = rex::net::HighestPlusOne(so_far, int64_t(this->sockets[i]->native_handle()));
+      }
+    }
+    return so_far;
   }
 
   void UpdateFrom(fd_set* native_set) {
     uint32_t new_count = 0;
     for (uint32_t i = 0; i < this->count; ++i) {
       auto socket = this->sockets[i];
-      if (FD_ISSET(socket->native_handle(), native_set)) {
+      if (Selectable(socket.get()) && FD_ISSET(socket->native_handle(), native_set)) {
         this->sockets[new_count++] = socket;
       }
     }
@@ -801,20 +1137,24 @@ i32 NetDll_select_entry(i32 caller, i32 nfds, ppc_ptr_t<x_fd_set> readfds,
   host_set host_readfds = {};
   fd_set native_readfds = {};
   if (readfds) {
-    host_readfds.Load(readfds);
+    if (!host_readfds.Load(readfds)) return -1;  // port 1222
     host_readfds.Store(&native_readfds);
   }
   host_set host_writefds = {};
   fd_set native_writefds = {};
   if (writefds) {
-    host_writefds.Load(writefds);
+    if (!host_writefds.Load(writefds)) return -1;
     host_writefds.Store(&native_writefds);
   }
   host_set host_exceptfds = {};
   fd_set native_exceptfds = {};
   if (exceptfds) {
-    host_exceptfds.Load(exceptfds);
+    if (!host_exceptfds.Load(exceptfds)) return -1;
     host_exceptfds.Store(&native_exceptfds);
+  }
+  if (SelectOfNothing(host_readfds.count, host_writefds.count, host_exceptfds.count) && REXCVAR_GET(net_select_empty_invalid)) {
+    XThread::SetLastError(kWsaEInval);  // port 2074; the guest's sets stay as they are
+    return -1;
   }
   timeval* timeout_in = nullptr;
   timeval timeout;
@@ -825,8 +1165,15 @@ i32 NetDll_select_entry(i32 caller, i32 nfds, ppc_ptr_t<x_fd_set> readfds,
                                              reinterpret_cast<int32_t*>(&timeout.tv_usec));
     timeout_in = &timeout;
   }
+  // Port 1034 (burnout-nx).
+  if (REXCVAR_GET(net_host_sockaddr_exact)) {
+    nfds = host_exceptfds.Highest(host_writefds.Highest(host_readfds.Highest(0)));
+  }
   int ret = select(nfds, readfds ? &native_readfds : nullptr, writefds ? &native_writefds : nullptr,
                    exceptfds ? &native_exceptfds : nullptr, timeout_in);
+  if (ret < 0 && REXCVAR_GET(net_host_sockaddr_exact)) {
+    XThread::SetLastError(rex::net::last_error_wsa());
+  }
   if (readfds) {
     host_readfds.UpdateFrom(&native_readfds);
     host_readfds.Store(readfds);
@@ -844,6 +1191,14 @@ i32 NetDll_select_entry(i32 caller, i32 nfds, ppc_ptr_t<x_fd_set> readfds,
   return ret;
 }
 
+// Port 1737: the store cards of what a receive wrote. (Windows cuts a datagram that is too long, fills the buffer and answers -1.)
+static void MarkReceived(const mapped_void& buffer, uint32_t length, int ret, [[maybe_unused]] bool offline) {
+#if REX_PLATFORM_WIN32
+  if (ret < 0 && !offline) ret = int(std::min<uint32_t>(length, INT32_MAX));
+#endif
+  if (ret > 0) rex::memory::MarkExportWrite(buffer.host_address(), std::min(uint32_t(ret), length));
+}
+
 u32 NetDll_recv_entry(u32 caller, u32 socket_handle, mapped_void buf_ptr, u32 buf_len, u32 flags) {
   auto socket = REX_KERNEL_OBJECTS()->LookupObject<XSocket>(socket_handle);
   if (!socket) {
@@ -852,7 +1207,10 @@ u32 NetDll_recv_entry(u32 caller, u32 socket_handle, mapped_void buf_ptr, u32 bu
     return -1;
   }
 
-  return socket->Recv(buf_ptr, buf_len, flags);
+  const int ret = socket->Recv(buf_ptr, buf_len, flags);
+  MarkReceived(buf_ptr, buf_len, ret, socket->offline());
+  if (ret < 0) SetHostSocketError(socket.get());
+  return ret;
 }
 
 u32 NetDll_recvfrom_entry(u32 caller, u32 socket_handle, mapped_void buf_ptr, u32 buf_len,
@@ -871,6 +1229,7 @@ u32 NetDll_recvfrom_entry(u32 caller, u32 socket_handle, mapped_void buf_ptr, u3
   uint32_t native_fromlen = fromlen_ptr ? fromlen_ptr.value() : 0;
   int ret =
       socket->RecvFrom(buf_ptr, buf_len, flags, &native_from, fromlen_ptr ? &native_fromlen : 0);
+  MarkReceived(buf_ptr, buf_len, ret, socket->offline());
 
   if (from_ptr) {
     from_ptr->sin_family = native_from.sin_family;
@@ -883,6 +1242,12 @@ u32 NetDll_recvfrom_entry(u32 caller, u32 socket_handle, mapped_void buf_ptr, u3
   }
 
   if (ret == -1) {
+    if (socket->offline()) {
+      // peggle2-nx: an offline socket names its own error (WSAEWOULDBLOCK, or WSAEINTR when it was closed).
+      XThread::SetLastError(socket->last_error());
+      return ret;
+    }
+    if (SetHostSocketError(socket.get())) return ret;  // port 1034
 // TODO: Better way of getting the error code
 #if REX_PLATFORM_WIN32
     uint32_t error_code = WSAGetLastError();
@@ -903,7 +1268,9 @@ u32 NetDll_send_entry(u32 caller, u32 socket_handle, mapped_void buf_ptr, u32 bu
     return -1;
   }
 
-  return socket->Send(buf_ptr, buf_len, flags);
+  const int ret = socket->Send(buf_ptr, buf_len, flags);
+  if (ret < 0) SetHostSocketError(socket.get());
+  return ret;
 }
 
 u32 NetDll_sendto_entry(u32 caller, u32 socket_handle, mapped_void buf_ptr, u32 buf_len, u32 flags,
@@ -916,7 +1283,9 @@ u32 NetDll_sendto_entry(u32 caller, u32 socket_handle, mapped_void buf_ptr, u32 
   }
 
   N_XSOCKADDR_IN native_to(to_ptr);
-  return socket->SendTo(buf_ptr, buf_len, flags, &native_to, to_len);
+  const int ret = socket->SendTo(buf_ptr, buf_len, flags, &native_to, to_len);
+  if (ret < 0) SetHostSocketError(socket.get());
+  return ret;
 }
 
 u32 NetDll___WSAFDIsSet_entry(u32 socket_handle, ppc_ptr_t<x_fd_set> fd_set) {
@@ -1002,7 +1371,7 @@ REX_EXPORT_STUB(__imp__NetDll_UpnpSearchGetDevices);
 REX_EXPORT_STUB(__imp__NetDll_UpnpStartup);
 REX_EXPORT_STUB(__imp__NetDll_WSACancelOverlappedIO);
 REX_EXPORT_STUB(__imp__NetDll_WSAEventSelect);
-REX_EXPORT_STUB(__imp__NetDll_WSAGetOverlappedResult);
+REX_EXPORT(__imp__NetDll_WSAGetOverlappedResult, rex::kernel::xam::NetDll_WSAGetOverlappedResult_entry)
 REX_EXPORT_STUB(__imp__NetDll_WSARecv);
 REX_EXPORT_STUB(__imp__NetDll_WSASend);
 REX_EXPORT_STUB(__imp__NetDll_WSAStartupEx);
@@ -1031,7 +1400,7 @@ REX_EXPORT_STUB(__imp__NetDll_XHttpShutdown);
 REX_EXPORT_STUB(__imp__NetDll_XHttpStartup);
 REX_EXPORT_STUB(__imp__NetDll_XHttpWriteData);
 REX_EXPORT_STUB(__imp__NetDll_XNetConnect);
-REX_EXPORT_STUB(__imp__NetDll_XNetCreateKey);
+REX_EXPORT(__imp__NetDll_XNetCreateKey, rex::kernel::xam::NetDll_XNetCreateKey_entry)  // port 528
 REX_EXPORT_STUB(__imp__NetDll_XNetDnsReverseLookup);
 REX_EXPORT_STUB(__imp__NetDll_XNetDnsReverseRelease);
 REX_EXPORT_STUB(__imp__NetDll_XNetGetBroadcastVersionStatus);
@@ -1039,16 +1408,16 @@ REX_EXPORT_STUB(__imp__NetDll_XNetGetConnectStatus);
 REX_EXPORT_STUB(__imp__NetDll_XNetGetSystemLinkPort);
 REX_EXPORT_STUB(__imp__NetDll_XNetGetXnAddrPlatform);
 REX_EXPORT_STUB(__imp__NetDll_XNetInAddrToServer);
-REX_EXPORT_STUB(__imp__NetDll_XNetQosGetListenStats);
+REX_EXPORT(__imp__NetDll_XNetQosGetListenStats, rex::kernel::xam::NetDll_XNetQosGetListenStats_entry)  // port 528
 REX_EXPORT_STUB(__imp__NetDll_XNetQosLookup);
-REX_EXPORT_STUB(__imp__NetDll_XNetRegisterKey);
+REX_EXPORT(__imp__NetDll_XNetRegisterKey, rex::kernel::xam::NetDll_XNetRegisterKey_entry)  // port 528
 REX_EXPORT_STUB(__imp__NetDll_XNetReplaceKey);
 REX_EXPORT_STUB(__imp__NetDll_XNetServerToInAddr);
 REX_EXPORT_STUB(__imp__NetDll_XNetSetOpt);
 REX_EXPORT_STUB(__imp__NetDll_XNetStartupEx);
 REX_EXPORT_STUB(__imp__NetDll_XNetTsAddrToInAddr);
 REX_EXPORT_STUB(__imp__NetDll_XNetUnregisterInAddr);
-REX_EXPORT_STUB(__imp__NetDll_XNetUnregisterKey);
+REX_EXPORT(__imp__NetDll_XNetUnregisterKey, rex::kernel::xam::NetDll_XNetUnregisterKey_entry)  // port 528
 REX_EXPORT_STUB(__imp__NetDll_XmlDownloadContinue);
 REX_EXPORT_STUB(__imp__NetDll_XmlDownloadGetParseTime);
 REX_EXPORT_STUB(__imp__NetDll_XmlDownloadGetReceivedDataSize);
@@ -1098,5 +1467,5 @@ REX_EXPORT_STUB(__imp__NetDll_XnpToolSetCallbacks);
 REX_EXPORT_STUB(__imp__NetDll_XnpUnregisterKeyForCallerType);
 REX_EXPORT_STUB(__imp__NetDll_XnpUpdateConfigParams);
 REX_EXPORT_STUB(__imp__NetDll_getpeername);
-REX_EXPORT_STUB(__imp__NetDll_getsockname);
+REX_EXPORT(__imp__NetDll_getsockname, rex::kernel::xam::NetDll_getsockname_entry)
 REX_EXPORT_STUB(__imp__NetDll_getsockopt);

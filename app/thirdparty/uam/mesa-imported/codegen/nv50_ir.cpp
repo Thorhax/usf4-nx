@@ -1185,6 +1185,9 @@ void Program::releaseValue(Value *value)
 
 } // namespace nv50_ir
 
+// renut-ultimate (2026-12-18): nv50_ir_peephole.cpp (C++ linkage, so declared outside the extern "C" block)
+namespace nv50_ir { int banjoFinalOutputsClobbered(Program *prog); }
+
 extern "C" {
 
 static void
@@ -1213,10 +1216,20 @@ nv50_ir_init_prog_info(struct nv50_ir_prog_info *info)
    info->io.backFaceColor[0] = info->io.backFaceColor[1] = 0xff;
 }
 
+// renut-ultimate (2026-12-18): the colour outputs' check after register allocation (nv50_ir_peephole.cpp
+// banjoFinalOutputsClobbered). The last compile's count on this thread, for DekoCompiler::CompileBest.
+extern "C" unsigned nv50_ir_get_banjo_flags();
+extern "C" void nv50_ir_banjo_acted_reset();  // port 1941 (nv50_ir_peephole.cpp)
+extern "C" unsigned nv50_ir_get_banjo_flags2();
+static thread_local int g_banjo_final_clobbered = 0;
+extern "C" int nv50_ir_banjo_last_final_clobbered() { return g_banjo_final_clobbered; }
+
 int
 nv50_ir_generate_code(struct nv50_ir_prog_info *info)
 {
    int ret = 0;
+   g_banjo_final_clobbered = 0;
+   nv50_ir_banjo_acted_reset();
 
    nv50_ir::Program::Type type;
 
@@ -1276,16 +1289,29 @@ nv50_ir_generate_code(struct nv50_ir_prog_info *info)
    prog->getTarget()->runLegalizePass(prog, nv50_ir::CG_STAGE_SSA);
 
    // banjo-nx (2026-10-19): bit 0 tested directly (NV50_IR_DEBUG_BASIC is 0 without DEBUG): UAM_IR_DEBUG tooling.
+#ifndef __SWITCH__  // Renut patch 29: UAM_IR_DEBUG is the PC tool's
    if (prog->dbgFlags & 1)
       prog->print();
+#endif
 
    if (!prog->registerAllocation()) {
       ret = -4;
       goto out;
    }
+   // renut-ultimate (2026-12-18): a colour output overwritten after its final move fails the compile while the
+   // pressure passes are on (flag 2048; flags2 4 turns the check off): DekoCompiler keeps or makes one without them.
+   g_banjo_final_clobbered = nv50_ir::banjoFinalOutputsClobbered(prog);
+   if (g_banjo_final_clobbered && (nv50_ir_get_banjo_flags() & 2048u) && !(nv50_ir_get_banjo_flags2() & 4u)) {
+      ret = -6;
+      goto out;
+   }
    prog->getTarget()->runLegalizePass(prog, nv50_ir::CG_STAGE_POST_RA);
 
    prog->optimizePostRA(info->optLevel);
+#ifndef __SWITCH__
+   if ((prog->dbgFlags & 17) == 17)  // port 2009: the code with its registers too (tools/nvir_equiv.py --registers)
+      prog->print();
+#endif
 
    if (!prog->emitBinary(info)) {
       ret = -5;

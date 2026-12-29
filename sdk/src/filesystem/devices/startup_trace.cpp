@@ -9,19 +9,19 @@
  *
  * Two modes, both off by default:
  *
- *  RECORD (sa2_io_trace_record). Every guest read of a read-only game file is appended to an
+ *  RECORD (masseffect_io_trace_record). Every guest read of a read-only game file is appended to an
  *  in-memory log (kind, thread, file, offset, length, time since mount); so is every open. A small
- *  thread rewrites the trace file every 15 s and once more at sa2_io_trace_record_s seconds after
+ *  thread rewrites the trace file every 15 s and once more at masseffect_io_trace_record_s seconds after
  *  the mount, so a run that is killed early still leaves a usable trace.
  *
- *  PRELOAD (sa2_io_preload). Right after the mount the trace is parsed (one small read) and a
+ *  PRELOAD (masseffect_io_preload). Right after the mount the trace is parsed (one small read) and a
  *  low-priority thread walks it in order:
  *    - an "open" step opens the file ahead of the guest and parks the handle in a pool; the guest's
  *      HostPathEntry::Open takes it instead of paying the open itself;
  *    - reads of the same file that are adjacent in the trace are merged into one pread of up to
- *      sa2_io_preload_coalesce_kb (this is where most of the gain is: 8 x 128 KB reads become one
+ *      masseffect_io_preload_coalesce_kb (this is where most of the gain is: 8 x 128 KB reads become one
  *      1 MB read), then sliced back into the exact (offset, length) ranges the guest will ask for;
- *    - the slices live in a bounded store (sa2_io_preload_mb). When the guest asks for exactly
+ *    - the slices live in a bounded store (masseffect_io_preload_mb). When the guest asks for exactly
  *      one of them, the read is a memcpy; when its last recorded use is done the slice is freed.
  *  The store never holds more than the cap: the thread waits for the guest to consume, and drops
  *  slices that are far behind the guest's position in the trace (the guest skipped them).
@@ -59,7 +59,6 @@
 #include <condition_variable>
 #include <cstdio>
 #include <cstring>
-#include <deque>
 #include <map>
 #include <mutex>
 #include <new>
@@ -80,39 +79,39 @@ extern "C" void RexSwitchSetCurrentThreadPriority(int priority);
 extern "C" bool RexSwitchSetCurrentThreadCore(int core);
 #endif
 
-REXCVAR_DEFINE_BOOL(sa2_io_trace_record, false, "Filesystem",
+REXCVAR_DEFINE_BOOL(masseffect_io_trace_record, false, "Filesystem",
                     "Record the guest's reads and opens of the read-only game files into the startup "
-                    "trace file (see sa2_io_trace_file). Turn on for one run to refresh the trace; "
-                    "when on, sa2_io_preload is ignored.");
-REXCVAR_DEFINE_INT32(sa2_io_trace_record_s, 50, "Filesystem",
+                    "trace file (see masseffect_io_trace_file). Turn on for one run to refresh the trace; "
+                    "when on, masseffect_io_preload is ignored.");
+REXCVAR_DEFINE_INT32(masseffect_io_trace_record_s, 50, "Filesystem",
                      "Seconds after the VFS mount at which the trace recording stops and the final "
                      "trace file is written (it is also rewritten every 15 s).");
-REXCVAR_DEFINE_STRING(sa2_io_trace_file, "", "Filesystem",
+REXCVAR_DEFINE_STRING(masseffect_io_trace_file, "", "Filesystem",
                       "Startup trace file. Empty = <parent of the game folder>/cache/startup_reads.bin.");
-REXCVAR_DEFINE_BOOL(sa2_io_preload, false, "Filesystem",
+REXCVAR_DEFINE_BOOL(masseffect_io_preload, false, "Filesystem",
                     "Replay the startup trace on a low-priority background thread: read the recorded "
                     "ranges ahead of the guest into a bounded RAM store so its reads are memcpy.");
-REXCVAR_DEFINE_INT32(sa2_io_preload_mb, 64, "Filesystem",
+REXCVAR_DEFINE_INT32(masseffect_io_preload_mb, 64, "Filesystem",
                      "Hard cap of the preload store, in MB (resident slices plus the read in flight).");
-REXCVAR_DEFINE_INT32(sa2_io_preload_max_range_kb, 4096, "Filesystem",
+REXCVAR_DEFINE_INT32(masseffect_io_preload_max_range_kb, 4096, "Filesystem",
                      "Trace reads larger than this many KB are not preloaded.");
-REXCVAR_DEFINE_INT32(sa2_io_preload_coalesce_kb, 1024, "Filesystem",
+REXCVAR_DEFINE_INT32(masseffect_io_preload_coalesce_kb, 1024, "Filesystem",
                      "Adjacent trace reads of one file are merged into a single SD read of up to this "
                      "many KB (0 = one SD read per trace read).");
-REXCVAR_DEFINE_INT32(sa2_io_preload_opens, 32, "Filesystem",
+REXCVAR_DEFINE_INT32(masseffect_io_preload_opens, 32, "Filesystem",
                      "Max read handles the preload thread keeps pre-opened for the guest (0 = do not "
                      "pre-open files).");
-REXCVAR_DEFINE_BOOL(sa2_io_preload_check_mtime, true, "Filesystem",
+REXCVAR_DEFINE_BOOL(masseffect_io_preload_check_mtime, true, "Filesystem",
                     "Besides the size, require the file's write time to equal the recorded one.");
-REXCVAR_DEFINE_BOOL(sa2_io_preload_verify, false, "Filesystem",
+REXCVAR_DEFINE_BOOL(masseffect_io_preload_verify, false, "Filesystem",
                     "Test aid: every read served from the preload store is also read from the SD and "
                     "compared; mismatches are logged. Slower than no preload; never use for timing.");
-REXCVAR_DEFINE_INT32(sa2_io_preload_priority, 58, "Filesystem",
+REXCVAR_DEFINE_INT32(masseffect_io_preload_priority, 58, "Filesystem",
                      "Horizon thread priority of the preload thread (Switch only; 59 is the lowest "
                      "the process may use, the game's threads run at 44 and below).");
-REXCVAR_DEFINE_INT32(sa2_io_preload_core, -1, "Filesystem",
+REXCVAR_DEFINE_INT32(masseffect_io_preload_core, -1, "Filesystem",
                      "Preferred core of the preload thread (Switch only, -1 = leave it to the kernel).");
-REXCVAR_DEFINE_STRING(sa2_io_trace_markers,
+REXCVAR_DEFINE_STRING(masseffect_io_trace_markers,
                       "coalesced.ini,engine.xxx,bioc_base,entrymenu,bioa_pro10", "Filesystem",
                       "Comma separated, case-insensitive substrings. The first guest read of the first "
                       "file whose path contains each one is logged as a '[io] timeline' line.");
@@ -198,16 +197,8 @@ struct State {
   std::map<std::tuple<uint32_t, uint64_t, uint32_t>, uint32_t> range_index;
   std::vector<uint32_t> order;  // range indices in trace order (first occurrences only)
   std::vector<Step> plan;
-  // MSVC's std::deque has an unconstrained copy constructor and a throwing move constructor, so a std::vector of
-  // deques of move-only handles tries to copy them when it grows. Deleting the copy makes it move instead.
-  struct HandleQueue : std::deque<std::unique_ptr<FileHandle>> {
-    HandleQueue() = default;
-    HandleQueue(HandleQueue&&) = default;
-    HandleQueue& operator=(HandleQueue&&) = default;
-    HandleQueue(const HandleQueue&) = delete;
-    HandleQueue& operator=(const HandleQueue&) = delete;
-  };
-  std::vector<HandleQueue> pool;  // per trace file, mutable under mu
+  // Per trace file, at most two (BuildPlan); mutable under mu. (Port 1479: vectors, whose move is noexcept everywhere; were deques.)
+  std::vector<std::vector<std::unique_ptr<FileHandle>>> pool;
   size_t pool_count = 0;
   uint64_t resident = 0;  // bytes in the store + reserved by the read in flight
   uint64_t peak = 0;
@@ -223,8 +214,8 @@ struct State {
   uint64_t sd_calls = 0, sd_bytes = 0, sd_errors = 0, dropped = 0, opens_pooled = 0, opens_taken = 0;
   double sd_seconds = 0;
 
+  // masseffect_io_trace_markers; one that was seen is taken out (port 1479: was a second list of flags)
   std::vector<std::string> markers;
-  std::vector<bool> marker_done;
 };
 
 // Never destroyed: the worker threads are detached and may outlive static destruction.
@@ -280,7 +271,7 @@ bool StartWorker(const char* name, void (*fn)()) {
 }
 
 std::filesystem::path TracePath(const std::filesystem::path& host_root) {
-  const std::string& configured = REXCVAR_GET(sa2_io_trace_file);
+  const std::string& configured = REXCVAR_GET(masseffect_io_trace_file);
   if (!configured.empty()) {
     return rex::to_path(configured);
   }
@@ -295,10 +286,15 @@ std::filesystem::path TracePath(const std::filesystem::path& host_root) {
 // Trace file I/O
 // ---------------------------------------------------------------------------------------------
 
+// Port 1479 (host code round, 2026-12-27): the one place that adds bytes to the trace (each Put and list had its own copy).
+[[gnu::noinline]] void Add(std::vector<uint8_t>& out, const void* bytes, size_t size) {
+  const size_t at = out.size();
+  out.resize(at + size);
+  if (size) std::memcpy(out.data() + at, bytes, size);
+}
 template <typename T>
 void Put(std::vector<uint8_t>& out, const T& v) {
-  const auto* p = reinterpret_cast<const uint8_t*>(&v);
-  out.insert(out.end(), p, p + sizeof(T));
+  Add(out, &v, sizeof(T));
 }
 
 struct Reader {
@@ -402,7 +398,7 @@ bool WriteTrace(State& g, const std::vector<Event>& events,
   // Stat every file once so the stored size and write time are the real ones.
   std::vector<uint8_t> out;
   out.reserve(64 + events.size() * sizeof(Event) + paths.size() * 96);
-  out.insert(out.end(), kMagic, kMagic + 8);
+  Add(out, kMagic, 8);
   Put<uint32_t>(out, kVersion);
   Put<uint32_t>(out, uint32_t(paths.size()));
   Put<uint32_t>(out, uint32_t(events.size()));
@@ -415,12 +411,11 @@ bool WriteTrace(State& g, const std::vector<Event>& events,
       mtime = info.write_timestamp;
     }
     Put<uint16_t>(out, uint16_t(p.size()));
-    out.insert(out.end(), p.begin(), p.end());
+    Add(out, p.data(), p.size());
     Put<uint64_t>(out, size);
     Put<uint64_t>(out, mtime);
   }
-  const auto* ep = reinterpret_cast<const uint8_t*>(events.data());
-  out.insert(out.end(), ep, ep + events.size() * sizeof(Event));
+  Add(out, events.data(), events.size() * sizeof(Event));
   Put<uint64_t>(out, Fnv1a(out.data(), out.size()));
 
   std::error_code ec;
@@ -498,7 +493,7 @@ void SnapshotTrace(State& g, bool final_write) {
 
 void RecorderThread() {
   State& g = G();
-  const double stop_s = std::max(5, REXCVAR_GET(sa2_io_trace_record_s));
+  const double stop_s = std::max(5, REXCVAR_GET(masseffect_io_trace_record_s));
   double next_snapshot = 15.0;
   double next_beat = 5.0;
   for (;;) {
@@ -533,9 +528,9 @@ void RecorderThread() {
 // ---------------------------------------------------------------------------------------------
 
 void BuildPlan(State& g) {
-  const uint64_t max_range = uint64_t(std::max(0, REXCVAR_GET(sa2_io_preload_max_range_kb))) * 1024;
-  const uint64_t coalesce = uint64_t(std::max(0, REXCVAR_GET(sa2_io_preload_coalesce_kb))) * 1024;
-  const bool opens = REXCVAR_GET(sa2_io_preload_opens) > 0;
+  const uint64_t max_range = uint64_t(std::max(0, REXCVAR_GET(masseffect_io_preload_max_range_kb))) * 1024;
+  const uint64_t coalesce = uint64_t(std::max(0, REXCVAR_GET(masseffect_io_preload_coalesce_kb))) * 1024;
+  const bool opens = REXCVAR_GET(masseffect_io_preload_opens) > 0;
 
   // Distinct ranges, first occurrence order; count the uses.
   std::vector<uint32_t> first_of_event(g.trace_events.size(), UINT32_MAX);
@@ -636,21 +631,17 @@ void DropBehindLocked(State& g) {
   }
 }
 
-struct Handles {
-  std::unordered_map<uint32_t, std::unique_ptr<FileHandle>> open;
-  std::deque<uint32_t> lru;
+struct Handles {  // the last eight files opened, in that order (port 1479: a list of eight, not a hash table and a deque)
+  std::vector<std::pair<uint32_t, std::unique_ptr<FileHandle>>> open;
   FileHandle* Get(State& g, uint32_t file) {
-    auto it = open.find(file);
-    if (it != open.end()) return it->second.get();
+    for (const auto& [id, handle] : open) {
+      if (id == file) return handle.get();
+    }
     auto h = FileHandle::OpenExisting(HostFile(g.root, g.trace_files[file].path),
                                       FileAccess::kGenericRead, false);
     if (!h) return nullptr;
-    if (open.size() >= 8) {
-      open.erase(lru.front());
-      lru.pop_front();
-    }
-    lru.push_back(file);
-    return (open[file] = std::move(h)).get();
+    if (open.size() >= 8) open.erase(open.begin());
+    return open.emplace_back(file, std::move(h)).second.get();
   }
 };
 
@@ -660,7 +651,7 @@ bool FileIsValid(State& g, std::vector<uint8_t>& verdict, uint32_t file) {
   FileInfo info{};
   const TraceFile& tf = g.trace_files[file];
   bool ok = GetInfo(HostFile(g.root, tf.path), &info) && info.total_size == tf.size;
-  if (ok && REXCVAR_GET(sa2_io_preload_check_mtime) && info.write_timestamp != tf.mtime) {
+  if (ok && REXCVAR_GET(masseffect_io_preload_check_mtime) && info.write_timestamp != tf.mtime) {
     ok = false;
   }
   verdict[file] = ok ? 1 : 2;
@@ -726,7 +717,7 @@ bool ReadRun(State& g, Handles& handles, const std::vector<uint32_t>& run) {
         slices[i] = std::make_shared<std::vector<uint8_t>>(buf.begin() + rel, buf.begin() + rel + n);
       }
     } catch (const std::bad_alloc&) {
-      slices.assign(run.size(), nullptr);
+      slices.clear();  // (none is looked at below: !ok)
       ok = false;
     }
   }
@@ -757,13 +748,13 @@ bool ReadRun(State& g, Handles& handles, const std::vector<uint32_t>& run) {
 void PreloadThread() {
   State& g = G();
 #if REX_PLATFORM_SWITCH
-  RexSwitchSetCurrentThreadPriority(REXCVAR_GET(sa2_io_preload_priority));
-  const int core = REXCVAR_GET(sa2_io_preload_core);
+  RexSwitchSetCurrentThreadPriority(REXCVAR_GET(masseffect_io_preload_priority));
+  const int core = REXCVAR_GET(masseffect_io_preload_core);
   if (core >= 0) RexSwitchSetCurrentThreadCore(core);
 #endif
   Handles handles;
   std::vector<uint8_t> verdict(g.trace_files.size(), 0);
-  const size_t max_pool = size_t(std::max(0, REXCVAR_GET(sa2_io_preload_opens)));
+  const size_t max_pool = size_t(std::max(0, REXCVAR_GET(masseffect_io_preload_opens)));
   uint32_t consecutive_errors = 0;
   double next_report = 5.0;
   bool alive = true;
@@ -876,8 +867,8 @@ void PreloadThread() {
 
 void OnMount(HostPathDevice* device) {
   State& g = G();
-  const bool want_record = REXCVAR_GET(sa2_io_trace_record);
-  const bool want_preload = REXCVAR_GET(sa2_io_preload);
+  const bool want_record = REXCVAR_GET(masseffect_io_trace_record);
+  const bool want_preload = REXCVAR_GET(masseffect_io_preload);
   if (!device || !device->is_read_only() || (!want_record && !want_preload)) {
     return;
   }
@@ -889,8 +880,8 @@ void OnMount(HostPathDevice* device) {
     g.root = device->host_path();
     g.t0 = Clock::now();
     g.trace_path = TracePath(g.root);
-    g.cap = uint64_t(std::max(1, REXCVAR_GET(sa2_io_preload_mb))) << 20;
-    std::string list = REXCVAR_GET(sa2_io_trace_markers);
+    g.cap = uint64_t(std::max(1, REXCVAR_GET(masseffect_io_preload_mb))) << 20;
+    std::string list = REXCVAR_GET(masseffect_io_trace_markers);
     size_t at = 0;
     while (at <= list.size()) {
       size_t comma = list.find(',', at);
@@ -899,18 +890,17 @@ void OnMount(HostPathDevice* device) {
       if (!m.empty()) g.markers.push_back(std::move(m));
       at = comma + 1;
     }
-    g.marker_done.assign(g.markers.size(), false);
   }
 
   if (want_record) {
     if (want_preload) {
-      REXFS_WARN("[io] trace: sa2_io_trace_record is on, sa2_io_preload is ignored for this run");
+      REXFS_WARN("[io] trace: masseffect_io_trace_record is on, masseffect_io_preload is ignored for this run");
     }
     g.recording = true;
     g.events.reserve(8192);
     g.active.store(true);
     REXFS_INFO("[io] trace: recording the reads of '{}' for {} s into {}",
-               rex::path_to_utf8(g.root), std::max(5, REXCVAR_GET(sa2_io_trace_record_s)),
+               rex::path_to_utf8(g.root), std::max(5, REXCVAR_GET(masseffect_io_trace_record_s)),
                rex::path_to_utf8(g.trace_path));
     if (!StartWorker("recorder", RecorderThread)) {
       g.recording = false;
@@ -938,7 +928,7 @@ void OnMount(HostPathDevice* device) {
              std::chrono::duration<double, std::milli>(Clock::now() - t).count(),
              g.trace_events.size(), g.trace_files.size(), g.ranges.size(),
              double(g.planned_bytes) / 1048576.0, g.skipped_big,
-             REXCVAR_GET(sa2_io_preload_max_range_kb), g.plan.size(), g.cap >> 20);
+             REXCVAR_GET(masseffect_io_preload_max_range_kb), g.plan.size(), g.cap >> 20);
   g.preloading = true;
   g.active.store(true);
   if (!StartWorker("preload", PreloadThread)) {
@@ -987,14 +977,14 @@ bool OnRead(uint32_t tag, uint64_t offset, std::span<uint8_t> buffer, size_t* ou
       fs.first_read_logged = true;
       const std::string lower = Lower(fs.path);
       for (size_t i = 0; i < g.markers.size(); ++i) {
-        if (!g.marker_done[i] && lower.find(g.markers[i]) != std::string::npos) {
-          g.marker_done[i] = true;
+        if (lower.find(g.markers[i]) != std::string::npos) {
           REXFS_INFO("[io] timeline: {:.2f} s after the VFS mount, guest first reads '{}' "
                      "(marker '{}'; {} reads, {:.1f} MB read so far; preload {})",
                      SecondsSinceMount(), fs.path, g.markers[i], g.guest_reads,
                      double(g.guest_bytes) / 1048576.0,
                      g.preloading ? (g.preload_done.load() ? "finished" : "running")
                                   : (g.recording ? "off (recording)" : "off"));
+          g.markers.erase(g.markers.begin() + ptrdiff_t(i));
           break;
         }
       }
@@ -1061,7 +1051,7 @@ bool OnRead(uint32_t tag, uint64_t offset, std::span<uint8_t> buffer, size_t* ou
 }
 
 bool VerifyEnabled() {
-  return REXCVAR_GET(sa2_io_preload_verify);
+  return REXCVAR_GET(masseffect_io_preload_verify);
 }
 
 void ReportVerify(uint32_t tag, uint64_t offset, size_t length, bool equal) {
@@ -1087,8 +1077,9 @@ std::unique_ptr<FileHandle> TakePreopened(HostPathDevice* device, const std::str
   if (ti == g.trace_index.end() || ti->second >= g.pool.size() || g.pool[ti->second].empty()) {
     return nullptr;
   }
-  auto h = std::move(g.pool[ti->second].front());
-  g.pool[ti->second].pop_front();
+  auto& handles = g.pool[ti->second];
+  auto h = std::move(handles.front());
+  handles.erase(handles.begin());
   --g.pool_count;
   ++g.opens_taken;
   return h;

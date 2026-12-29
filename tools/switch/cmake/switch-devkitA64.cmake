@@ -1,5 +1,3 @@
-# Based on the toolchain file of the reference ReXGlue Switch port by StevenSND (GPL-3.0): a generic devkitA64 + libnx
-# toolchain for ReXGlue Switch builds, with no game-specific code.
 # Nintendo Switch / libnx cross toolchain for devkitPro devkitA64.
 #
 # Based on skate3recomp-nx's toolchain, which builds a ReXGlue title for Switch.
@@ -26,7 +24,9 @@ set(REXGLUE_USE_VULKAN ON CACHE BOOL "NVK" FORCE)
 set(REXGLUE_USE_D3D12 OFF CACHE BOOL "No D3D12 on Switch" FORCE)
 
 if(NOT DEFINED DEVKITPRO)
-    if(DEFINED ENV{DEVKITPRO})
+    # renut-ultimate (2026-11-20, port 194; TFU-nx's): devkitPro's Windows installer sets DEVKITPRO to its MSYS2 form
+    # (/opt/devkitpro), which CMake on Windows cannot open; there the Windows folder is used.
+    if(DEFINED ENV{DEVKITPRO} AND NOT (CMAKE_HOST_WIN32 AND "$ENV{DEVKITPRO}" MATCHES "^/"))
         set(DEVKITPRO "$ENV{DEVKITPRO}" CACHE PATH "devkitPro root")
     elseif(CMAKE_HOST_WIN32 AND EXISTS "C:/devkitPro")
         set(DEVKITPRO "C:/devkitPro" CACHE PATH "devkitPro root")
@@ -65,27 +65,50 @@ set(CMAKE_C_FLAGS_INIT "-ffunction-sections -fdata-sections ${_SWITCH_ARCH_FLAGS
 set(CMAKE_CXX_FLAGS_INIT "-ffunction-sections -fdata-sections ${_SWITCH_ARCH_FLAGS} -Wno-psabi")
 set(CMAKE_ASM_FLAGS_INIT "${_SWITCH_ARCH_FLAGS}")
 
+# Port 919 (evil_within-nx dbd9f88a): LIBNX_ROOT = another libnx than devkitPro's (a build of a newer libnx, say). Empty or
+# the same as ${DEVKITPRO}/libnx: nothing changes. A folder that has no switch.specs or lib/libnx.a is refused with a
+# warning and devkitPro's libnx is used. When given, its include and lib folders come before devkitPro's.
+set(LIBNX_ROOT "" CACHE PATH "Switch: a libnx other than devkitPro's (default: ${DEVKITPRO}/libnx)")
+set(_LIBNX_DEFAULT "${DEVKITPRO}/libnx")
+set(_LIBNX_EXTRA OFF)
+if(NOT "${LIBNX_ROOT}" STREQUAL "" AND NOT "${LIBNX_ROOT}" STREQUAL "${_LIBNX_DEFAULT}")
+    if(EXISTS "${LIBNX_ROOT}/switch.specs" AND EXISTS "${LIBNX_ROOT}/lib/libnx.a")
+        set(_LIBNX_EXTRA ON)
+    else()
+        message(WARNING "LIBNX_ROOT=${LIBNX_ROOT} has no switch.specs or lib/libnx.a: ${_LIBNX_DEFAULT} is used")
+    endif()
+endif()
+if(_LIBNX_EXTRA)
+    set(_LIBNX_ROOT "${LIBNX_ROOT}")
+else()
+    set(_LIBNX_ROOT "${_LIBNX_DEFAULT}")
+endif()
+
 # libnx's stock switch.specs resolves switch.ld through GCC's getenv spec
 # function, which fails at the final link when DEVKITPRO is not exported in the
 # shell (common on Windows). Write a build-local copy with the absolute path.
-set(_SWITCH_SPECS_SOURCE "${DEVKITPRO}/libnx/switch.specs")
+set(_SWITCH_SPECS_SOURCE "${_LIBNX_ROOT}/switch.specs")
 if(NOT EXISTS "${_SWITCH_SPECS_SOURCE}")
     message(FATAL_ERROR "libnx linker specs not found: ${_SWITCH_SPECS_SOURCE}")
 endif()
 file(READ "${_SWITCH_SPECS_SOURCE}" _SWITCH_SPECS_CONTENT)
 string(REPLACE
     "%:getenv(DEVKITPRO /libnx/switch.ld)"
-    "${DEVKITPRO}/libnx/switch.ld"
+    "${_LIBNX_ROOT}/switch.ld"
     _SWITCH_SPECS_CONTENT
     "${_SWITCH_SPECS_CONTENT}")
 set(_SWITCH_SPECS_CONFIGURED "${CMAKE_BINARY_DIR}/switch.specs")
 file(WRITE "${_SWITCH_SPECS_CONFIGURED}" "${_SWITCH_SPECS_CONTENT}")
 # --allow-multiple-definition: NVK's Rust static libraries each bundle the Rust
 # runtime.
-# sa2-nx: quoted: the build folder can contain spaces ("D:/sonic adventure 2/..."), which GCC would split.
+# banjo-nx: quoted, the build folder may contain spaces ("D:/Banjo kazooie port/...").
 set(CMAKE_EXE_LINKER_FLAGS_INIT "\"-specs=${_SWITCH_SPECS_CONFIGURED}\" -Wl,--gc-sections -Wl,--allow-multiple-definition -Wl,--no-relax")
 set(CMAKE_DL_LIBS "")
 
+if(_LIBNX_EXTRA)
+    include_directories(SYSTEM "${_LIBNX_ROOT}/include")
+    link_directories("${_LIBNX_ROOT}/lib")
+endif()
 include_directories(SYSTEM
     "${_DEVKITA64}/include"
     "${DEVKITPRO}/libnx/include"
@@ -95,7 +118,11 @@ link_directories(
     "${DEVKITPRO}/libnx/lib"
     "${DEVKITPRO}/portlibs/switch/lib")
 
-set(CMAKE_FIND_ROOT_PATH "${_DEVKITA64}" "${DEVKITPRO}/libnx" "${DEVKITPRO}/portlibs/switch")
+if(_LIBNX_EXTRA)
+    set(CMAKE_FIND_ROOT_PATH "${_DEVKITA64}" "${_LIBNX_ROOT}" "${DEVKITPRO}/libnx" "${DEVKITPRO}/portlibs/switch")
+else()
+    set(CMAKE_FIND_ROOT_PATH "${_DEVKITA64}" "${DEVKITPRO}/libnx" "${DEVKITPRO}/portlibs/switch")
+endif()
 set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
 set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
 set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)

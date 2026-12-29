@@ -614,7 +614,10 @@ enum tgsi_opcode {
 
    TGSI_OPCODE_LOD                = 249,
 
-   TGSI_OPCODE_LAST               = 250,
+   /* pgr4-nx patch 1 (packed half precision): GLSL's dk_h2op, nv50_ir's OP_H2 */
+   TGSI_OPCODE_H2OP               = 250,
+
+   TGSI_OPCODE_LAST               = 251,
 };
 
 

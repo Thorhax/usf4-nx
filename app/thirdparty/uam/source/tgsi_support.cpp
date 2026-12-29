@@ -54,7 +54,9 @@ bool tgsi_translate_vertex(struct gl_context *ctx, struct gl_program *prog, int8
 	ubyte output_semantic_index[VARYING_SLOT_MAX] = {0};
 
 	// maps a TGSI input index back to a Mesa VERT_ATTRIB_x
-	ubyte index_to_input[PIPE_MAX_ATTRIBS];
+	// SwitchWakerHD patch 12 (vivapinata-nx, 2026-12-04): + 1 for the edge flag set up after the last input, which
+	// 32 vertex inputs (MAX_VERTEX_GENERIC_ATTRIBS, was 16) would have put past the end.
+	ubyte index_to_input[PIPE_MAX_ATTRIBS + 1];
 	ubyte num_inputs = 0;
 	// Reverse mapping of the above
 	ubyte input_to_index[VERT_ATTRIB_MAX];

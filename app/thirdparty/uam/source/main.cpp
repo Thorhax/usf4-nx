@@ -17,6 +17,7 @@ static int usage(const char* prog)
 }
 
 extern "C" void nv50_ir_set_banjo_flags(unsigned flags);
+extern "C" void nv50_ir_set_banjo_flags2(unsigned flags);  // port 794
 
 int main(int argc, char* argv[])
 {
@@ -25,6 +26,9 @@ int main(int argc, char* argv[])
 	// banjo-nx (2026-10-18): banjo-nx's codegen passes (uam_api.h setBanjoFlags), 31 by default
 	if (const char* flags = getenv("UAM_BANJO_FLAGS"))
 		nv50_ir_set_banjo_flags((unsigned)strtoul(flags, nullptr, 0));
+	// Port 794: the second word (1: dFdy as Mesa had it, uam patch 17 undone), 0 unless set
+	if (const char* flags2 = getenv("UAM_BANJO_FLAGS2"))
+		nv50_ir_set_banjo_flags2((unsigned)strtoul(flags2, nullptr, 0));
 
 	static struct option long_options[] =
 	{

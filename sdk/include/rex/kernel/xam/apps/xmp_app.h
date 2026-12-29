@@ -11,6 +11,7 @@
  */
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -18,6 +19,10 @@
 #include <rex/system/kernel_state.h>
 #include <rex/system/xam/app_manager.h>
 #include <rex/thread/mutex.h>
+
+namespace rex::audio {
+class WmaPlayer;
+}  // namespace rex::audio
 
 namespace rex {
 namespace kernel {
@@ -95,6 +100,12 @@ class XmpApp : public system::xam::App {
   static const uint32_t kMsgPlaybackControllerChanged = 0x0A000003;
 
   void OnStateChanged();
+  // hexic2-nx (2026-11-04): the playlist really played (audio/wma_player.cpp).
+  rex::audio::WmaPlayer* Player();
+  // Port 1031: opens a file, so never with the global region held. ended: called at the end of that song (OnSongEnded).
+  void PlayActiveSong(std::optional<uint64_t> ended = {});
+  void OnSongEnded(uint64_t ended);
+  X_HRESULT PauseOrContinue(bool pause);
 
   State state_;
   PlaybackClient playback_client_;

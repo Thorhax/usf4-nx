@@ -7,18 +7,24 @@ add_library(rexcore OBJECT
     bit_stream.cpp
     byte_stream.cpp
     clock.cpp
+    cold_sort.cpp
     cvar.cpp
     exception_handler.cpp
     filesystem.cpp
     filesystem_wildcard.cpp
+    frame_latency.cpp
     hash.cpp
     logging.cpp
     memory.cpp
     mutex.cpp
+    ppc_exact_log.cpp  # renut-ultimate (2026-11-16, port 144): exact_fp_log / fp_origin_log reports (tw2de_nx)
+    ppc_estimates.cpp  # renut-ultimate (2026-11-16, port 144): the 360's estimate tables (tw2de_nx, Xenia)
     ring_buffer.cpp
     string_buffer.cpp
     threading.cpp
     timer_queue.cpp
+    trail.cpp  # renut-ultimate (port 779): the memory predictor's helper thread
+    runahead.cpp  # the redesign table's T14: the run-ahead helper (rex/runahead.h)
     utf8.cpp
     vec128.cpp
 )
@@ -54,6 +60,15 @@ if(WIN32)
     )
     target_compile_definitions(rexcore PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN)
 elseif(REXGLUE_PLATFORM_SWITCH)
+    # Port 400 (sleeping-dogs-nx's kernel waits on Horizon; OFF): threading_posix_horizon_waits.cpp instead of
+    # threading_posix.cpp (its header says what changes). The base's own waits by default.
+    option(REX_THREADING_HORIZON_WAITS "Switch: sleeping-dogs-nx's kernel waits (address waits, lock order)" OFF)
+    if(REX_THREADING_HORIZON_WAITS)
+        set(REX_THREADING_POSIX_SOURCE threading_posix_horizon_waits.cpp)
+        message(STATUS "rexcore: REX_THREADING_HORIZON_WAITS ON (threading_posix_horizon_waits.cpp)")
+    else()
+        set(REX_THREADING_POSIX_SOURCE threading_posix.cpp)
+    endif()
     # Nintendo Switch (Horizon, libnx, devkitA64). CMAKE_SYSTEM_NAME is Generic,
     # so neither WIN32 nor UNIX is defined and a branch of its own is needed.
     # Most of the POSIX layer compiles as is on newlib; what Horizon lacks goes
@@ -64,22 +79,28 @@ elseif(REXGLUE_PLATFORM_SWITCH)
         clock_posix.cpp
         dbg_posix.cpp
         filesystem_posix.cpp          # patched: 64-bit off_t without *64 variants
-        math_gcc.cpp
         platform/console_posix.cpp
         platform/env_posix.cpp
         socket_posix.cpp
         system_posix.cpp
-        threading_posix.cpp           # patched: suspension through svcSetThreadActivity
+        ${REX_THREADING_POSIX_SOURCE}  # patched: suspension through svcSetThreadActivity (port 400: the waits' choice)
         threading_switch.cpp          # filler: affinity, priority, cpu_set_t, gettid
         dynlib_switch.cpp             # an NRO has no dlopen
         exception_handler_switch.cpp  # a single __libnx_exception_handler
         fiber_switch.cpp              # context switch in assembly, without ucontext
+        fixed_ctx_switch.cpp          # the way from host code into the generated code (game-code idea 267)
+        quiet_calls_switch.cpp        # shared routines that leave the caller's registers alone (game-code ideas 233, 245)
         guest_memory_switch.cpp       # core: window, mirrors and protection by unmapping
+        mem_where_switch.cpp          # renut_mem_where: what a trip to the memory costs, and where things lie (port 1540)
         mapped_memory_switch.cpp      # no file mmap: read into RAM with a cap
         memory_switch.cpp             # rex::memory API on top of the core
         seh_switch.cpp                # SEH interface; faults inside SEH scopes are fatal
         switch_libc_supplement.c      # pread, pwrite and friends: newlib declares them, libnx does not
     )
+    if(REXGLUE_SWITCH_LIBRARY_CALLS)  # cmake/rexglue_switch.cmake, which has the link's --wrap for it (port 1489)
+        target_sources(rexcore PRIVATE library_calls_switch.cpp   # std::mutex and the clocks in one step each
+                                       library_text_switch.cpp)   # one printf and one scanf of each kind (port 1925)
+    endif()
 elseif(UNIX)
     # Linux and macOS/Darwin share the POSIX sources; Darwin-specific behavior
     # is selected inside them with #if defined(__APPLE__).
@@ -92,7 +113,6 @@ elseif(UNIX)
         filesystem_posix.cpp
         fiber_posix.cpp
         mapped_memory_posix.cpp
-        math_gcc.cpp
         memory_posix.cpp
         platform/console_posix.cpp
         platform/env_posix.cpp
@@ -148,6 +168,12 @@ if(REXGLUE_USE_D3D12)
 endif()
 if(REXGLUE_USE_VULKAN)
     target_compile_definitions(rexcore PUBLIC REX_HAS_VULKAN=1)
+endif()
+# Port 1491 (host code round, 2026-12-27): a Switch build without the Vulkan driver (REXGLUE_SWITCH_NVK OFF, the
+# default) says so to every unit: Renut's renderer on deko3d is its only one, so the choice of renderer and back end is
+# a constant there and nothing of the native Vulkan renderer, the emulated Xenos GPU or plume's Vulkan is linked.
+if(REXGLUE_PLATFORM_SWITCH AND NOT REXGLUE_SWITCH_NVK)
+    target_compile_definitions(rexcore PUBLIC BANJO_SWITCH_NO_VULKAN=1)
 endif()
 
 if(REXGLUE_ENABLE_TRACY)
