@@ -75,11 +75,13 @@ set_target_properties(renut_smolv PROPERTIES POSITION_INDEPENDENT_CODE ON)
 # DXC: the copy vendored with XenosRecomp covers Windows and Linux.
 # ---------------------------------------------------------------------------
 set(RENUT_DXC_BIN_DIR "${RENUT_XENOS_RECOMP_DIR}/thirdparty/dxc-bin/bin/x64")
-if(CMAKE_HOST_WIN32)
-    set(RENUT_DXC "${RENUT_DXC_BIN_DIR}/dxc.exe")
-else()
-    # The Linux binary finds libdxcompiler next to it.
-    set(RENUT_DXC env "LD_LIBRARY_PATH=${RENUT_XENOS_RECOMP_DIR}/thirdparty/dxc-bin/lib/x64" "${RENUT_DXC_BIN_DIR}/dxc-linux")
+if(NOT DEFINED RENUT_DXC OR "${RENUT_DXC}" STREQUAL "")
+    if(CMAKE_HOST_WIN32)
+        set(RENUT_DXC "${RENUT_DXC_BIN_DIR}/dxc.exe")
+    else()
+        # The Linux binary finds libdxcompiler next to it.
+        set(RENUT_DXC env "LD_LIBRARY_PATH=${RENUT_XENOS_RECOMP_DIR}/thirdparty/dxc-bin/lib/x64" "${RENUT_DXC_BIN_DIR}/dxc-linux")
+    endif()
 endif()
 
 # renut_host_shader(<target> <stem> <profile>) compiles gpu/shaders/host/<stem>.hlsl

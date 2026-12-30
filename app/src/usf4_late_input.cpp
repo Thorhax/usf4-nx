@@ -8,7 +8,12 @@
 #include <thread>
 
 #include <rex/cvar.h>
+#if __has_include(<rex/input/read_hook.h>)
 #include <rex/input/read_hook.h>
+#define USF4_HAS_INPUT_READ_HOOK 1
+#else
+#define USF4_HAS_INPUT_READ_HOOK 0
+#endif
 #include <rex/logging.h>
 #include <rex/platform.h>
 
@@ -71,7 +76,9 @@ void OnFrame() {
     // Renut takes the limiter's wait into its own late input; the read hook is one function for the whole process.
     g_state = REXCVAR_GET(usf4_late_input) && rex::cvar::GetFlagByName("sa2_renderer") != "renut" ? 1 : -1;
     if (g_state > 0) {
+#if USF4_HAS_INPUT_READ_HOOK
       rex::input::SetReadHook(&BeforeRead);
+#endif
       REXLOG_INFO("[late input] on (usf4_late_input): the frame's first controller read waits out the frame limiter");
     }
   }

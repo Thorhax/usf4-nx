@@ -81,6 +81,8 @@ set(USF4_SOURCES
     # Switchable enhancements (sa2-nx docs/enhancements.md): masters sa2_cpu_enhancements / sa2_noncpu_enhancements.
     src/cpu/sa2_enhancements.cpp
     src/cpu/sa2_gpu_boost.cpp
+    # Bridge symbols for renut_nx_ultimate_base (4ed568fb) on USF4.
+    src/usf4_ultimate_bridge.cpp
 )
 if(NOT REXGLUE_PLATFORM_SWITCH)
     # Switch profiler counters the native renderer calls (no-ops on PC).

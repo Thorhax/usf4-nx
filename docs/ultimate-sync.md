@@ -54,9 +54,31 @@
 - Cleaned all 9 remaining active Katamari addresses in `app/src/renut_engine/gpu/d3d/hooks/{device,draw,resource}.cpp` (0 active leftover addresses remaining; `sub_824EFBC8`/`sub_824F0150` guarded with `#if 0`).
 - Verification: `tools/tests/duplicate_hooks_test.py` → `ok (98 files, 12 hooked functions, 0 pairs in files not built together)`.
 
-## Remaining Steps (Phases 3–4)
+## Phase 3 Completed: Switch NRO Built with Renut + deko3d (`uam` patch 43, NO NVK)
 
-1. Build host `spirv-cross` (`out/deko3d_tools/dkp-spirv-cross-build/spirv-cross`) and full PC/Switch NRO build (`USF4_RENUT_RENDERER=ON`).
-2. Extract full game assets if needed for shaders (`usf4_renut_shader_dump.py` / `extract_game_shaders.py`), regenerate `deko3d_glsl.bin` and DKSH v2 cache (`tools/deko3d_variant_cache.py` + `deko3d_dksh_dict.py`).
-3. Run `tools/natives_find.py` against `Default.xex` (XDK `2.0.21256`) and integrate qualifying natives (≤ 80 % cycles via `llvm-mca`).
-4. Run verification suite (`renut_direct_verify`, `tt_*_verify`, `banjo_renut_store_cards_verify`) and console A/B (`renut_direct = true` vs `false`) at **stock clocks** (handheld & docked); configure dynamic resolution / FSR 3.1 default for handheld stock clocks.
+- **Output artifacts:**
+  - `out/nx/usf4.nro` (**50 MB**, `Ultra Street Fighter IV`, Author `Thorhax`, Version `0.8.1`, deko3d-only via `REXGLUE_SWITCH_NO_NVK=ON` + `PLUME_SWITCH_NVK_LINK=OFF`).
+  - `out/nx/usf4` (**120 MB** unstripped ELF with `-g1 -gdwarf-4` for addr2line / console profiling).
+  - `out/nx/usf4.nacp` (**16 KB**).
+- **Toolchain & host tools built:**
+  - devkitA64 GCC 16.1.0 + libnx (`/opt/devkitpro`).
+  - `out/deko3d_tools/dkp-uam-build/uam` (**patch 43**).
+  - `out/deko3d_tools/dkp-spirv-cross-build/spirv-cross` (CLI wrapper built from `app/thirdparty/spirv-cross` with `-DSPIRV_CROSS_COMPUTE_450=0`).
+  - `out/glslang/StandAlone/glslangValidator`.
+  - DXC (`/home/mark/tools/bin/dxc`) wired via `-DRENUT_DXC=...` (patched `app/src/renut_engine/gpu/gpu.cmake` to honor a pre-set `RENUT_DXC`).
+  - `out/pyvenv` with `xxhash` for `gpu.cmake` Python tools.
+- **Fixes applied to build cleanly against `renut_nx_ultimate_base 4ed568fb`:**
+  - `app/cmake/sa2_renut_gpu.cmake`: added `PLUME_SWITCH_NVK_LINK=OFF` under `REXGLUE_SWITCH_NO_NVK`, and enabled **`KATAMARI_RENUT_HOOKS=1`** so all 273 USF4 D3D hooks and `BANJO_RENUT_HOOK_SHARED` exports are active.
+  - Restored `app/src/renut_engine/gpu/sa2_renut_yield.h` and `app/src/renut_engine/gpu/banjo_shared_hooks.h` from `main`.
+  - Copied base headers `app/src/banjo_switch_default.h`, `app/src/cpu/{banjo_enhancements,cast_sites,card_reach}.h`, `app/src/profiler/{profiler,switch_cpu_profiler}.h`, `app/src/me/masseffect/banjo_pmull_fingerprint.h`.
+  - Added `app/src/usf4_ultimate_bridge.cpp` (cvars & profiling/stats/output bridge definitions) and registered it in `app/CMakeLists.txt`.
+  - Fixed `device.cpp` (`RingSinkSize()`, shared hooks `sub_821FAA00`/`sub_821F54E0`), `draw.cpp` (shared hooks `sub_821F4B88`/`sub_821F4FA0`/`sub_821F40A0`), `state.cpp` (removed duplicate `UNHOOKED_HOOK` declarations for `sub_82B96538`/`sub_8264D8C8`), `resource.cpp` (temporary `GameXMemFree` no-op with `TODO(usf4)`).
+  - Compatibility guards in `usf4_frame_counter.cpp` (`wait_watch.h`, `SetCpuGpuOverride`), `usf4_late_input.cpp` (`rex/input/read_hook.h`), `me_native_system.cpp`, and `sa2_native_draws.cpp`.
+- **Native discovery:** `tools/natives_find.py out/renut_image.bin --xdk 2.0.21256 --csv out/natives_found.csv` found **85 candidates**, including exact matches for `SetVertexShaderConstantF` (`821E5610`), `SetPixelShaderConstantF` (`821E56E8`), `state flush` (`821FF310`), and 5 `ChunkCopy` variants (`82213020`, `82213344`, `82213810`, `82213BA0`, `822140C0`).
+
+## Remaining Steps (Runtime / Console Tuning — Phase 4)
+
+1. Generate the player's `deko3d_glsl.bin` shader package beside `usf4.nro` (from `archive/shader/*.emz` + runtime captures via `tools/usf4_renut_shader_dump.py` / `tools/deko3d_shader_package.py`) and optional DKSH v2 cache (`tools/deko3d_variant_cache.py` + `deko3d_dksh_dict.py`).
+2. Wire `GameXMemFree` in `app/src/renut_engine/gpu/d3d/hooks/resource.cpp` to USF4's real `XMemFree` address in `Default.xex`.
+3. Integrate verified natives from `out/natives_found.csv` (benchmark with `llvm-mca` / console cycles ≤ 80 %).
+4. Console testing on Switch at **stock clocks** (handheld & docked): A/B `renut_direct = true` vs `false`, tune FSR 3.1 / dynamic resolution default for handheld stock clocks, and build final LTO+PGO NRO (`USF4_SWITCH_LTO=ON`).

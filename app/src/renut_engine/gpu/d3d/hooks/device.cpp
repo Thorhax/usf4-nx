@@ -1718,7 +1718,7 @@ void Usf4InitializeHardwareDevice(PPCContext &ctx, uint8_t *base) {
     return;
   }
   if (!g_ring_sink)
-    g_ring_sink = records::AllocPhysicalBlock(kRingSinkSize);
+    g_ring_sink = records::AllocPhysicalBlock(RingSinkSize());
   if (!g_ring_data)
     g_ring_data = records::AllocPhysicalBlock(kRingDataSize);
   if (!g_ring_sink || !g_ring_data) {
@@ -1726,7 +1726,7 @@ void Usf4InitializeHardwareDevice(PPCContext &ctx, uint8_t *base) {
     ctx.r3.u64 = 0;
     return;
   }
-  std::memset(GuestPtr<u8>(g_ring_sink), 0, kRingSinkSize);
+  std::memset(GuestPtr<u8>(g_ring_sink), 0, RingSinkSize());
   u8 *bytes = d.bytes;
   bytes[kDeviceOffsetFlags] |= kDeviceFlagNoHardware;
   bytes[kDeviceOffsetFlags2] &= u8(~0x20);
@@ -1817,10 +1817,10 @@ BANJO_RENUT_HOOK(sub_821F7C80, RingBufferDeviceAllocate_hook);  // usf4-nx: D3D_
 BANJO_RENUT_HOOK(sub_821F7EB0, AllocateInlineData_hook);  // usf4-nx: D3D_CDevice_AllocateInlineData
 BANJO_RENUT_HOOK(sub_821F8050, Usf4NewSegment_hook);  // usf4-nx: ring segment allocator
 BANJO_RENUT_HOOK(sub_821F9588, D3DDevice_SetRingBufferParameters_hook);  // usf4-nx: D3DDevice_SetRingBufferParameters
-BANJO_RENUT_HOOK(sub_821FAA00, D3DDevice_Swap_hook);  // usf4-nx: D3DDevice_Swap
+BANJO_RENUT_HOOK_SHARED(sub_821FAA00, D3DDevice_Swap_hook);  // usf4-nx: D3DDevice_Swap
 BANJO_RENUT_UNHOOKED_HOOK_SHARED(sub_82640818, D3DDevice_BeginCommandBuffer_hook);  // D3DDevice_BeginCommandBuffer
 BANJO_RENUT_UNHOOKED_HOOK(sub_82640DE8, D3DDevice_EndCommandBuffer_hook);  // D3DDevice_EndCommandBuffer
 BANJO_RENUT_UNHOOKED_HOOK_SHARED(sub_821F1A78, D3DDevice_RunCommandBuffer_hook);  // D3DDevice_RunCommandBuffer
 BANJO_RENUT_HOOK(sub_821F8FA8, BlockOnFence_hook);  // usf4-nx: D3D_CDevice_BlockOnFence
-BANJO_RENUT_HOOK(sub_821F54E0, CBlocker_Check_hook);  // usf4-nx: D3D_CBlocker_Check
+BANJO_RENUT_HOOK_SHARED(sub_821F54E0, CBlocker_Check_hook);  // usf4-nx: D3D_CBlocker_Check
 BANJO_RENUT_HOOK(sub_821F94A0, IsFencePending_hook);  // usf4-nx: D3DDevice_IsFencePending

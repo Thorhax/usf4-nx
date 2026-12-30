@@ -1320,7 +1320,7 @@ BANJO_RENUT_HOOK(sub_8264D730, SetSamplerStateHook<17>);  // D3DDevice_SetSample
 BANJO_RENUT_HOOK(sub_8264D788, SetSamplerStateHook<18>);  // D3DDevice_SetSamplerState_WhiteBorderColorW  // katamari-nx: N&B sub_82636D88, sampler state 18 setter (state tables, this game index 18)
 BANJO_RENUT_HOOK(sub_8264D7E0, SetSamplerStateHook<19>);  // D3DDevice_SetSamplerState_PointBorderEnable  // katamari-nx: N&B sub_82636DE0, sampler state 19 setter (state tables, this game index 19)
 
-BANJO_RENUT_UNHOOKED_HOOK(sub_82B96538, D3DDevice_SetTexture_hook);  // D3DDevice_SetTexture (USF4 uses inline below)
+// usf4-nx: D3DDevice_SetTexture shares sub_82B96538 with D3DDevice_SetTexture_Inline below.
 BANJO_RENUT_HOOK(sub_82B96538, D3DDevice_SetTexture_hook);  // usf4-nx: D3DDevice_SetTexture_Inline
 BANJO_RENUT_HOOK(sub_8222A408, D3DDevice_SetStreamSource_hook);  // D3DDevice_SetStreamSource  // katamari-nx: N&B sub_821F9438, signature 0.83 (next 0.38)
 BANJO_RENUT_HOOK(sub_8220EE38, D3DDevice_SetIndices_hook);  // D3DDevice_SetIndices  // katamari-nx: N&B sub_821DE438, signature 0.76 (next 0.34)
@@ -1342,7 +1342,7 @@ BANJO_RENUT_HOOK(sub_82287D38, D3D_ResetAllState_hook);  // D3D_ResetAllState  /
 BANJO_RENUT_UNHOOKED_HOOK_SHARED(sub_8264E128, D3D_InvalidateConstants_hook);  // D3D_InvalidateConstants  // katamari-nx: not hooked (D3D_InvalidateConstants: ambiguous (0.65 / 0.61))
 BANJO_RENUT_HOOK(sub_82657488, D3DDevice_BlockUntilIdle_hook);  // D3DDevice_BlockUntilIdle  // katamari-nx: N&B sub_82640010, signature 0.87 (next 0.63)
 // Through a thunk (j_D3DDevice_SetRenderTarget 0x82636EC8).
-BANJO_RENUT_UNHOOKED_HOOK(sub_8264D8C8, D3DDevice_SetRenderTarget_hook);  // D3DDevice_SetRenderTarget_Thunk  // katamari-nx: not hooked (signature too weak or ambiguous (sub_8257F318 1.00, next 1.00))
+// usf4-nx: D3DDevice_SetRenderTarget_Thunk shares sub_8264D8C8 with D3DDevice_SetRenderTarget above.
 BANJO_RENUT_UNHOOKED_HOOK(sub_8264D8D0, D3DDevice_GetRenderTarget_hook);  // D3DDevice_GetRenderTarget  // katamari-nx: not hooked (signature too weak or ambiguous (sub_824B12B8 0.63, next 0.63))
 BANJO_RENUT_UNHOOKED_HOOK(sub_8264D910, D3DDevice_GetDepthStencilSurface_hook);  // D3DDevice_GetDepthStencilSurface  // katamari-nx: not hooked (signature too weak or ambiguous (sub_824B12B8 0.69, next 0.69))
 BANJO_RENUT_UNHOOKED_HOOK(sub_8264D840, D3DDevice_GetStreamSource_hook);  // D3DDevice_GetStreamSource  // katamari-nx: not hooked (signature too weak or ambiguous (sub_824DE100 0.56, next 0.42))
