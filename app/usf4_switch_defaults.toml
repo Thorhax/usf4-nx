@@ -64,10 +64,49 @@ usf4_deferred_slots_log2 = 12
 # ring +0.4 ms per Swap (the wake at each publish). 64 = the previous behaviour.
 sa2_native_deferred_recording_naps = 0
 
-# Ultimate base (4ed568fb) stock-clock defaults (docs/render-thread-turn-offs.md):
+# Ultimate base (4ed568fb) stock-clock defaults (docs/ultimate-sync.md):
 # Avoid a clock read + two atomics on every wrapped libnx kick/clean/yield/sleep call in player builds.
 switch_perf_count_calls = false
-# Note: USF4 draws ~143 draws/frame in fights (< 1,000). After building with Default.xex, A/B renut_direct = true vs
-# false on the console at stock clocks; if renut_direct = false is faster, set it here.
-# Also calibrate from real fight logs: banjo_renut_smaa_after_ps, sasrt_gpu_skip_inert_draws, banjo_renut_stream_redeem,
-# nier_resolve_level_readback, banjo_renut_tags_check.
+renut_direct = false
+
+# Handheld (GPU 460.8 MHz, RAM 1331.2 MHz): 648p 3D -> MAKO 1.0 -> 720p with native 720p HUD (measured 12.46-13.27 ms GPU).
+banjo_renut_render_height_handheld = 648
+# USF4 final scene composite (before HUD draws): enables UI-resolution HUD + MAKO upscale.
+banjo_renut_smaa_after_ps = "449AC02846D17A11"
+# Upscale filter: 6 = MAKO Scaler (one-pass clamped cubic with anti-ringing + bounded sharpening, FP16 on deko3d).
+banjo_renut_upscale_filter = 6
+renut_mako_sharpness = 1.0
+renut_aa_handheld = "Off"
+
+# Docked (GPU 768 MHz, RAM 1600 MHz): fixed 720p 3D -> MAKO 1.0 -> 1080p with native 1080p HUD.
+banjo_renut_display_height_docked = 1080
+banjo_renut_render_height_docked = 720
+banjo_renut_dynamic_resolution_docked = false
+renut_aa_docked = "Off"
+banjo_renut_host_mips = false
+
+# Keep marked compare, renut_draw_stream, and renut_switches_kept active across learned unmarked chunks.
+ssasr_renut_host50_always_compare = "0x480,0x3240,0x32C0,0x3300"
+renut_marks_learn = false
+banjo_renut_exact_streams = false
+sasrt_gpu_skip_inert_draws = false
+banjo_renut_stream_redeem = false
+
+# Exact PulseEvent on Switch: avoids MaybeYield() + Sleep(10us) inside NtPulseEvent.
+thread_event_pulse_exact = true
+banjo_cpu_profiler = false
+
+# Pixel-identical Deko3D GPU optimizations (Phase 2 verified: -0.91 ms GPU on Switch hardware).
+ssasr_handover_pingpong = true
+sasrt_gpu_lazy_depth_resolve = true
+renut_deko3d_tiled_passes = 0
+renut_resolve_cond_copy = true
+renut_copy_shared_image = true
+renut_clear_repeat_keeps_zcull = true
+renut_zcull_clear_at_bind = true
+renut_unseen_passes = false
+
+# Player mode: disable GPU profiler and periodic console debug telemetry.
+renut_gpu_profile = 0.0
+renut_gpu_profile_counters = false
+banjo_renut_diag_gpu_shaders = false

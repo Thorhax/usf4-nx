@@ -76,9 +76,22 @@
   - Compatibility guards in `usf4_frame_counter.cpp` (`wait_watch.h`, `SetCpuGpuOverride`), `usf4_late_input.cpp` (`rex/input/read_hook.h`), `me_native_system.cpp`, and `sa2_native_draws.cpp`.
 - **Native discovery:** `tools/natives_find.py out/renut_image.bin --xdk 2.0.21256 --csv out/natives_found.csv` found **85 candidates**, including exact matches for `SetVertexShaderConstantF` (`821E5610`), `SetPixelShaderConstantF` (`821E56E8`), `state flush` (`821FF310`), and 5 `ChunkCopy` variants (`82213020`, `82213344`, `82213810`, `82213BA0`, `822140C0`).
 
-## Remaining Steps (Runtime / Console Tuning — Phase 4)
+## Phase 4 Completed: Console Verification & Stock-Clock Optimization
 
-1. Generate the player's `deko3d_glsl.bin` shader package beside `usf4.nro` (from `archive/shader/*.emz` + runtime captures via `tools/usf4_renut_shader_dump.py` / `tools/deko3d_shader_package.py`) and optional DKSH v2 cache (`tools/deko3d_variant_cache.py` + `deko3d_dksh_dict.py`).
-2. Wire `GameXMemFree` in `app/src/renut_engine/gpu/d3d/hooks/resource.cpp` to USF4's real `XMemFree` address in `Default.xex`.
-3. Integrate verified natives from `out/natives_found.csv` (benchmark with `llvm-mca` / console cycles ≤ 80 %).
-4. Console testing on Switch at **stock clocks** (handheld & docked): A/B `renut_direct = true` vs `false`, tune FSR 3.1 / dynamic resolution default for handheld stock clocks, and build final LTO+PGO NRO (`USF4_SWITCH_LTO=ON`).
+- **D3D/Renut USF4 fixes:**
+  - Wired `GameXMemFree` in `app/src/renut_engine/gpu/d3d/hooks/resource.cpp` to USF4's real `XMemFree` (`sub_8221AC98`).
+  - Remapped `d3d.h`, `d3d_native.h`, `d3d_native_setters.h`, `d3d_native_state.cpp`, and `backend/queued.cpp` (`kDeltaReadChunks.count == 38`) to USF4 XDK `2.0.21256` offsets.
+  - Disabled colliding N&B/Katamari state-setter hook table in `app/src/renut_engine/gpu/d3d/hooks/state.cpp` (`#if 0`) while keeping shared occlusion/diagnostic helpers compiled.
+- **Switch SDK fixes:**
+  - `sdk/src/filesystem/devices/host_path_device.cpp`: short-circuit missing exact lookups in plain-names-only writable folders on Switch (`O(N^2)` save-creation stall fix for USF4's 314 save files).
+  - `sdk/include/rex/input/device_places.h`: allow devices sharing the same `player_number` (Switch Handheld + `No1`) to merge onto Player 1 while `No2` becomes Player 2.
+- **CPU optimizations & profiler:**
+  - `app/src/usf4_native_math.cpp`: native NEON/host replacements for USF4's hottest 4x4 matrix, vec3 transform, and `sin`/`cos`/`sincosf` routines.
+  - `app/indirect_promotions.txt`: 459 promoted indirect call sites (85.5% coverage), plus `app/src/cpu/usf4_indirect_census.cpp` (behind `USF4_INDIRECT_CENSUS_SWITCH`).
+  - `app/src/cpu/hot/localized_bulk.txt` + guarded `app/src/cpu/banjo_hot_shard_0..11.cpp` (and `CMakeLists.txt` guard so clean checkouts without `app/generated/hot/` build).
+  - `app/src/profiler/cpu_profiler_switch.cpp`: 500 Hz Switch CPU sampling profiler (`banjo_cpu_profiler = false` by default).
+  - `USF4_SWITCH_SELECTIVE_LTO` and `thread_event_pulse_exact = true`.
+- **Measured Switch hardware results (zero CPU overclock, `1020 MHz`):**
+  - **Handheld (`460.8 MHz` GPU / `1331.2 MHz` RAM):** `648p` internal 3D → **MAKO Scaler** (`1.0`, `AA Off`) → `720p` with native `720p` HUD holds **60 FPS** in combat at **`12.46–13.27 ms` GPU** (`~3.5–3.8 ms` headroom). Phase 2 clean Deko3D flags (`renut_resolve_cond_copy`, `renut_copy_shared_image`, `renut_clear_repeat_keeps_zcull`, `renut_zcull_clear_at_bind`, alongside `ssasr_handover_pingpong` and `sasrt_gpu_lazy_depth_resolve`) saved **`-0.91 ms` GPU** vs Phase 1; `renut_deko3d_tiled_passes = 0` (`+0.35 ms` regression when `8`) and `renut_unseen_passes = false` (`0` hits) are kept off.
+  - **Docked (`768 MHz` GPU / `1600 MHz` RAM):** fixed `720p` internal 3D → **MAKO Scaler** (`1.0`, `AA Off`) → `1080p` with native `1080p` HUD.
+  - **Offline DKSH shader cache:** `9,565` pipeline variants precompiled offline with PC `uam` (`deko3d_variant_predict.py` + `deko3d_variant_cache.py`), loading in **`13–14 ms`** with **`0 ms`** blocking shader compiles.
