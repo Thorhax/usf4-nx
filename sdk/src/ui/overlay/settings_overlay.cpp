@@ -342,7 +342,7 @@ void SettingsDialog::OnDraw(ImGuiIO& /*io*/) {
       to_lower(name_lower);
       to_lower(search_lower);
       if (name_lower.find(search_lower) == std::string::npos &&
-          entry.description.find(search_lower) == std::string::npos) {
+          entry.description.str().find(search_lower) == std::string::npos) {
         continue;
       }
     }
@@ -357,8 +357,8 @@ void SettingsDialog::OnDraw(ImGuiIO& /*io*/) {
     std::string current_val = entry.getter();
 
     // Use description as display label if available, otherwise CVAR name
-    const char* display_label =
-        (!entry.description.empty()) ? entry.description.c_str() : entry.name.c_str();
+    const std::string description = entry.description.str();  // (port 1922: kept packed)
+    const char* display_label = (!description.empty()) ? description.c_str() : entry.name.c_str();
 
     if (is_keybind_category(entry.category)) {
       // Grey out controller keybinds when MnK mode is disabled
@@ -368,7 +368,7 @@ void SettingsDialog::OnDraw(ImGuiIO& /*io*/) {
         ImGui::BeginDisabled();
 
       // Show description as label (e.g. "A button"), not the raw CVAR name
-      ImGui::Text("%-20s", entry.description.c_str());
+      ImGui::Text("%-20s", description.c_str());
       ImGui::SameLine(240.0f);
 
       bool is_capturing = (capturing_bind_name_ == entry.name);
@@ -458,8 +458,8 @@ void SettingsDialog::OnDraw(ImGuiIO& /*io*/) {
             lifecycle_label = "Read-only - set at initialization only";
             break;
         }
-        if (!entry.description.empty()) {
-          ImGui::SetTooltip("%s\n[%s]", entry.description.c_str(), lifecycle_label);
+        if (!description.empty()) {
+          ImGui::SetTooltip("%s\n[%s]", description.c_str(), lifecycle_label);
         } else {
           ImGui::SetTooltip("[%s]", lifecycle_label);
         }
@@ -508,7 +508,8 @@ void SettingsDialog::OnDraw(ImGuiIO& /*io*/) {
         }
       } else if (entry.type == rex::cvar::FlagType::Double) {
         double v = std::atof(current_val.c_str());
-        if (ImGui::InputDouble("##v", &v, 0.0, 0.0, "%.4f")) {
+        // Port 1257 (nfsmw-nx, RandomTask-1, 2026-12-26): - and + buttons, as the whole numbers have: a console has no keyboard here.
+        if (ImGui::InputDouble("##v", &v, 0.01, 0.1, "%.4f")) {
           if (entry.constraints.min)
             v = std::max(v, *entry.constraints.min);
           if (entry.constraints.max)

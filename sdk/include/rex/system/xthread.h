@@ -11,12 +11,16 @@
  */
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <mutex>
 #include <string>
 
+#include <rex/memory/utils.h>  // port 615: GetTLSValueFast (load_and_swap)
 #include <rex/platform.h>
 #include <rex/thread/fiber.h>
+#include <rex/hot_data.h>  // port 1468
+#include <rex/kernel/guest_block_hook.h>  // port 1911
 #include <rex/system/thread_state.h>
 #include <rex/system/util/native_list.h>
 #include <rex/system/xmutant.h>
@@ -26,6 +30,7 @@
 #include <rex/system/xtypes.h>
 #include <rex/thread.h>
 #include <rex/thread/mutex.h>
+#include <rex/thread/own_line.h>  // port 1911
 
 namespace rex::system {
 
@@ -289,6 +294,33 @@ struct X_KTHREAD {
 };
 static_assert_size(X_KTHREAD, 0xAB0);
 
+// culdcept-nx (2026-11-19): a function every game thread runs as it enters a kernel wait or a sleep (XObject::Wait,
+// SignalAndWait, WaitMultiple, XThread::Delay); nullptr = none. Renut sets it to run the GPU callbacks the render
+// thread has reached (xthread.cpp, ApplyGuestCoreLayoutAtWait).
+void SetGuestWaitHook(void (*hook)());
+void ApplyGuestCoreLayoutAtWait();
+#if defined(__SWITCH__)
+REX_IN_PROGRAM extern std::atomic<uint32_t> g_guest_layout_gen;  // (xthread.cpp)
+#endif
+// Port 1911 (host code round, 2026-12-28): ApplyGuestCoreLayoutAtWait called only when it has something to do, which it asks first itself. It was
+// a function more, on two lines of its own, at every wait that blocks and at every sleep.
+[[gnu::always_inline]] inline void GuestCoreLayoutAtWait([[maybe_unused]] const rex::thread::OwnLine& own) {
+#if defined(__SWITCH__)
+  if ((LoadPlain(rex::kernel::g_wait_gate) & rex::kernel::kWaitGateCallbacks) == 0 && LoadPlain(g_guest_layout_gen) == own.layout_applied)
+      [[likely]]
+    return;
+#endif
+  ApplyGuestCoreLayoutAtWait();
+}
+
+// Port 1822 (2026-12-27): who makes XThread::Suspend's stop of another thread than the caller's; null (the default) = Suspend itself, at once. For
+// a program whose game threads hold a lock of its own while they work, that every thread needs (Renut without a render thread): on the console a
+// thread is stopped at whatever instruction it stands, with that lock taken, and then everybody stops. The hook takes the locks, calls
+// 'stop(arg, last)' and gives them back: a thread stopped meanwhile does not have them. False from it: the thread stood in a wait where the
+// kernel would hand it a lock although it is stopped ('taken', a pthread_mutex_t, is one the hook has: a condition's wait on it counts too); it
+// goes on and has not been stopped: let go of the locks and call again a little later. With 'last' it is stopped wherever it stands.
+void SetGuestSuspendHook(void (*hook)(bool (*stop)(void* arg, bool last, const void* taken), void* arg));
+
 class XThread : public XObject {
  public:
   static const XObject::Type kObjectType = XObject::Type::Thread;
@@ -314,6 +346,18 @@ class XThread : public XObject {
   static bool IsInThread(XThread* other);
   static bool IsInThread();
   static XThread* GetCurrentThread();
+  // Port 1468: the same in line on the Switch, for code that runs every frame, and null on a host thread (where
+  // GetCurrentThread asserts). On the PC the variable is the runtime library's own.
+  static XThread* Current() {
+#if defined(__SWITCH__)
+    return rex::thread::Own().xthread;  // (port 1911)
+#else
+    return IsInThread() ? GetCurrentThread() : nullptr;
+#endif
+  }
+  // prototype-nx (2026-12-06): the guest stack's bounds (high, low) for a back-chain walk
+  uint32_t guest_stack_top() const { return stack_base_; }
+  uint32_t guest_stack_bottom() const { return stack_limit_; }
   static uint32_t GetCurrentThreadHandle();
   static uint32_t GetCurrentThreadId();
 
@@ -323,6 +367,10 @@ class XThread : public XObject {
 
   static uint32_t GetLastError();
   static void SetLastError(uint32_t error_code);
+
+  // pokersmash-nx (kernel_main_thread_cpu0): takes the round-robin's next processor number (the one a thread created
+  // without a processor mask gets) and drops it.
+  static void SkipFakeCpuNumber();
 
   const CreationParams* creation_params() const { return &creation_params_; }
   uint32_t tls_ptr() const { return tls_static_address_; }
@@ -371,20 +419,33 @@ class XThread : public XObject {
 
   bool GetTLSValue(uint32_t slot, uint32_t* value_out);
   bool SetTLSValue(uint32_t slot, uint32_t value);
+  // Port 615 (f3-nx v1.0.2, kernel_tls_get_value_fast): GetTLSValue's read from the guest memory base the caller has (no
+  // memory() lookup), 0 where GetTLSValue fails. Its bound is GetTLSValue's (slot * 4 up to the TLS's total size, as
+  // xboxkrnl, which has no error branch), counted in 64 bits: a slot past 2^30 answers 0 instead of wrapping.
+  uint32_t GetTLSValueFast(uint32_t slot, const uint8_t* base) const {
+    if (uint64_t(slot) * 4 > tls_total_size_)
+      return 0;
+    return rex::memory::load_and_swap<uint32_t>(base + uint32_t(tls_dynamic_address_ + slot * 4));
+  }
 
   uint32_t suspend_count();
   X_STATUS Resume(uint32_t* out_suspend_count = nullptr);
   X_STATUS Suspend(uint32_t* out_suspend_count = nullptr);
+  // Port 1822: Suspend's two halves. The count: true when the thread is to stop for it, else 'status' is Suspend's answer; and whether it still is.
+  bool CountSuspend(uint32_t* out_suspend_count, X_STATUS* status);
+  bool SuspendStands();
 #if REX_PLATFORM_LINUX || REX_PLATFORM_MAC
   // Increment suspend count and block until another thread resumes us.
   uint32_t SelfSuspend();
 #endif
   X_STATUS Delay(uint32_t processor_mode, uint32_t alertable, uint64_t interval);
+  // Port 1006 (Enslaved-NX): called by NtClose before it closes `handle`; may sleep when it is the calling thread's own.
+  static void BeforeCloseOfHandle(uint32_t handle);
 
   rex::thread::Thread* thread() { return thread_.get(); }
   runtime::ThreadState* thread_state() { return thread_state_.get(); }
 
-  virtual bool Save(stream::ByteStream* stream) override;
+  bool Save(stream::ByteStream* stream);
   static object_ref<XThread> Restore(KernelState* kernel_state, stream::ByteStream* stream);
 
   // Internal - do not use.
@@ -426,6 +487,7 @@ class XThread : public XObject {
   std::unique_ptr<runtime::ThreadState> thread_state_;
 
   int32_t priority_ = 0;
+  std::chrono::steady_clock::time_point guest_started_{};  // port 1006: when its guest code began (this thread's own use)
 
 #if REX_PLATFORM_LINUX || REX_PLATFORM_MAC
   std::mutex suspend_mutex_;

@@ -9,9 +9,12 @@
  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
  */
 
+#include <string>
+#include <vector>
+#include <cstdlib>
+#include <cstring>
 #include <rex/input/input.h>
 #include <rex/input/input_system.h>
-#include <rex/input/state_merge.h>
 #include <rex/kernel/xam/private.h>
 #include <rex/logging.h>
 #include <rex/hook.h>
@@ -20,10 +23,20 @@
 #include <rex/system/kernel_state.h>
 #include <rex/system/xtypes.h>
 
-#include <mutex>
-#include <set>
-#include <string>
-#include <tuple>
+#include <atomic>
+#include <chrono>
+
+#include <rex/cvar.h>
+#include <rex/hot_data.h>
+
+REXCVAR_DECLARE(bool, xam_guest_signin);  // (xam_user.cpp; port 1694)
+REXCVAR_DECLARE(bool, xam_guest_signin_on_connect);
+
+// peggle2-nx (2026-10-20): which users the game asks for its controllers' state (local multiplayer: player 2 had no
+// control in a duel on the console). Off by default (a diagnostic).
+REXCVAR_DEFINE_BOOL(input_diag_users, false, "Input",
+                    "Diagnostic: every 10 s, XamInputGetState's calls by the user asked for (0-3, any) with how "
+                    "many found a controller and how many had a button or trigger held");
 
 #pragma GCC diagnostic ignored "-Wunused-parameter"
 
@@ -40,76 +53,8 @@ using rex::input::X_INPUT_VIBRATION;
 constexpr uint32_t XINPUT_FLAG_GAMEPAD = 0x01;
 constexpr uint32_t XINPUT_FLAG_ANY_USER = 1 << 30;
 
-rex::input::InputSystem* input_system() {
-  return static_cast<rex::input::InputSystem*>(REX_KERNEL_STATE()->emulator()->input_system());
-}
-
-// usf4-nx: XUSER_INDEX_ANY (0xFF) or XINPUT_FLAG_ANY_USER asks about every player's controller (the title screen's
-// "press Start" and the like). It used to be pinned to user 0, so a controller that was player 2 could never answer
-// it. Keystrokes come from the first player that has one, stamped with that player; states are merged.
-bool IsAnyUser(uint32_t user_index, uint32_t flags) {
-  return (user_index & 0xFF) == 0xFF || (flags & XINPUT_FLAG_ANY_USER);
-}
-
-// The first call of each kind per user and flags, so a log shows which players the game asks about.
-void LogFirstQuery(const char* what, uint32_t user_index, uint32_t flags) {
-  static std::mutex mutex;
-  static std::set<std::tuple<std::string, uint32_t, uint32_t>> seen;
-  std::lock_guard<std::mutex> lock(mutex);
-  if (seen.size() < 64 && seen.emplace(what, user_index, flags).second) {
-    REXLOG_INFO("input: the game asks {} for user 0x{:X} (flags 0x{:X})", what, user_index, flags);
-  }
-}
-
-X_RESULT GetKeystrokeAnyUser(uint32_t flags, X_INPUT_KEYSTROKE* keystroke) {
-  bool connected = false;
-  for (uint32_t user = 0; user < rex::input::kMaxGuestUsers; ++user) {
-    const X_RESULT result = input_system()->GetKeystroke(user, flags, keystroke);
-    if (result == X_ERROR_SUCCESS) {
-      return result;
-    }
-    connected |= result != X_ERROR_DEVICE_NOT_CONNECTED;
-  }
-  return connected ? X_ERROR_EMPTY : X_ERROR_DEVICE_NOT_CONNECTED;
-}
-
-X_RESULT GetStateAnyUser(X_INPUT_STATE* out_state) {
-  X_INPUT_STATE merged{};
-  uint32_t packets = 0;
-  bool any = false;
-  for (uint32_t user = 0; user < rex::input::kMaxGuestUsers; ++user) {
-    X_INPUT_STATE state{};
-    if (input_system()->GetState(user, &state) != X_ERROR_SUCCESS) {
-      continue;
-    }
-    // The packet number changes whenever any player's does (the players' own counters are not comparable).
-    packets += static_cast<uint32_t>(state.packet_number);
-    if (!any) {
-      merged = state;
-      any = true;
-    } else {
-      rex::input::MergeInto(merged, state);
-    }
-  }
-  if (!any) {
-    return X_ERROR_DEVICE_NOT_CONNECTED;
-  }
-  merged.packet_number = packets;
-  if (out_state) {
-    *out_state = merged;
-  }
-  return X_ERROR_SUCCESS;
-}
-
-X_RESULT GetCapabilitiesAnyUser(uint32_t flags, X_INPUT_CAPABILITIES* caps) {
-  X_RESULT result = X_ERROR_DEVICE_NOT_CONNECTED;
-  for (uint32_t user = 0; user < rex::input::kMaxGuestUsers; ++user) {
-    result = input_system()->GetCapabilities(user, flags, caps);
-    if (result == X_ERROR_SUCCESS) {
-      break;
-    }
-  }
-  return result;
+static inline rex::input::InputSystem* input_system() {
+  return static_cast<rex::input::InputSystem*>(g_input_system.load(std::memory_order_acquire));
 }
 
 void XamResetInactivity_entry() {
@@ -133,12 +78,14 @@ u32 XamInputGetCapabilities_entry(u32 user_index, u32 flags, ppc_ptr_t<X_INPUT_C
     return X_ERROR_DEVICE_NOT_CONNECTED;
   }
 
-  LogFirstQuery("capabilities", user_index, flags);
-  if (IsAnyUser(user_index, flags)) {
-    return GetCapabilitiesAnyUser(flags, caps);
+  uint32_t actual_user_index = user_index;
+  if ((actual_user_index & 0xFF) == 0xFF || (flags & XINPUT_FLAG_ANY_USER)) {
+    // Always pin user to 0.
+    actual_user_index = 0;
   }
+
   auto* is = input_system();
-  return is->GetCapabilities(user_index, flags, caps);
+  return is->GetCapabilities(actual_user_index, flags, caps);
 }
 
 u32 XamInputGetCapabilitiesEx_entry(u32 unk, u32 user_index, u32 flags,
@@ -152,34 +99,160 @@ u32 XamInputGetCapabilitiesEx_entry(u32 unk, u32 user_index, u32 flags,
     return X_ERROR_DEVICE_NOT_CONNECTED;
   }
 
-  LogFirstQuery("capabilities", user_index, flags);
-  if (IsAnyUser(user_index, flags)) {
-    return GetCapabilitiesAnyUser(flags, caps);
+  uint32_t actual_user_index = user_index;
+  if ((actual_user_index & 0xFF) == 0xFF || (flags & XINPUT_FLAG_ANY_USER)) {
+    // Always pin user to 0.
+    actual_user_index = 0;
   }
+
+  (void)unk;  // Unused in this implementation
   auto* is = input_system();
-  return is->GetCapabilities(user_index, flags, caps);
+  return is->GetCapabilities(actual_user_index, flags, caps);
 }
 
 // https://msdn.microsoft.com/en-us/library/windows/desktop/microsoft.directx_sdk.reference.xinputgetstate(v=vs.85).aspx
-u32 XamInputGetState_entry(u32 user_index, u32 flags, ppc_ptr_t<X_INPUT_STATE> input_state) {
+bool SwitchKeyboardTestTick();  // xam_ui.cpp (banjo-nx, switch_software_keyboard_test)
+// Port 1694 (host code round, 2026-12-27): asked at every controller read: the two tests here, the rest behind them.
+extern std::atomic<bool> g_signin_screen_shown;
+void LateGuests();
+void ConnectedGuests();
+[[gnu::always_inline]] static inline void SignInLateGuests() {  // xam_user.cpp (culdcept-nx): pads that connect after the game's sign-in screen
+  if (LoadPlain(g_signin_screen_shown) && REXCVAR_GET(xam_guest_signin)) [[unlikely]] LateGuests();
+}
+// kanelynch-nx (2026-12-06): xam_user.cpp's xam_guest_signin_on_connect, also from the controller polls. Kane & Lynch's
+// co-op asks for players 2-4 once (entering the campaign menu) and then waits for XN_SYS_SIGNINCHANGED, so a pad that
+// connects later was never signed in from the sign-in polls alone ("You need two signed in players").
+[[gnu::always_inline]] static inline void AutoSignInGuests() {
+  if (REXCVAR_GET(xam_guest_signin_on_connect) && REXCVAR_GET(xam_guest_signin)) [[unlikely]] ConnectedGuests();
+}
+
+// culdcept-nx (2026-11-19, the user's second controller could not join Culdcept Saga's Versus lobby): the console's
+// XamInputGetState clears the state of a controller that is not connected. Culdcept's poll (sub_82389E28) ignores the
+// result and reads the state buffer, a stack slot the previous controller's poll had just filled: every unconnected
+// port read as a copy of the port polled before it, and the lobby's "which pad pressed A" (the last one wins) named an
+// unconnected, signed-out port. Player 1 alone could not join; with two controllers player 2's A came from port 4.
+REXCVAR_DEFINE_BOOL(xam_input_clear_disconnected, true, "Kernel",
+                    "XamInputGetState clears the state of a controller that is not connected, as the console does "
+                    "(a game that ignores the result reads zeros, not the previous poll's leftovers). false: the "
+                    "state is left as it was (before 2026-11-19)");
+
+// culdcept-nx (2026-11-19, diagnostic): guest words logged when they change, read at the game's controller polls.
+REXCVAR_DEFINE_STRING(debug_watch_u32, "", "Kernel",
+                      "Diagnostic: guest addresses (hex, comma separated) whose 32-bit big-endian words are logged "
+                      "when they change, checked at XamInputGetState");
+namespace {
+bool WatchWords() {  // false: no word is watched, now or ever
+  static const std::vector<uint32_t> addresses = [] {
+    std::vector<uint32_t> out;
+    const std::string text = REXCVAR_GET(debug_watch_u32);
+    size_t at = 0;
+    while (at < text.size()) {
+      size_t end = text.find_first_of(",; ", at);
+      if (end == std::string::npos) end = text.size();
+      const std::string item = text.substr(at, end - at);
+      at = end + 1;
+      if (!item.empty()) out.push_back(uint32_t(std::strtoul(item.c_str(), nullptr, 16)));
+    }
+    return out;
+  }();
+  if (addresses.empty()) return false;
+  static std::vector<uint32_t> last(addresses.size(), 0xDEADBEEFu);
+  static std::atomic_flag busy = ATOMIC_FLAG_INIT;
+  if (busy.test_and_set(std::memory_order_acquire)) return true;
+  for (size_t i = 0; i < addresses.size(); ++i) {
+    const uint32_t v = rex::memory::load_and_swap<uint32_t>(REX_KERNEL_MEMORY()->TranslateVirtual(addresses[i]));
+    if (v != last[i]) {
+      REXKRNL_INFO("[watch] {:08X}: {:08X} -> {:08X}", addresses[i], last[i], v);
+      last[i] = v;
+    }
+  }
+  busy.clear(std::memory_order_release);
+  return true;
+}
+
+// Port 1472 (host code round, 2026-12-27): what only the first calls of XamInputGetState do (five trace lines, looking whether words are
+// to be watched and the keyboard is to be tested), and those two. g_state_extras: still something to do here; it goes off for good when there is not.
+constinit std::atomic<bool> g_state_extras{true};
+[[gnu::cold, gnu::noinline]] void StateExtras(uint32_t user_index, uint32_t flags) {
+  const bool testing = SwitchKeyboardTestTick(), watching = WatchWords();
   // Games call this with a NULL state ptr, probably as a query.
   static int call_count = 0;
   if (++call_count <= 5) {
-    REXKRNL_TRACE("[XAM] XamInputGetState called: user={}, flags=0x{:X}", (uint32_t)user_index,
-                  (uint32_t)flags);
+    REXKRNL_TRACE("[XAM] XamInputGetState called: user={}, flags=0x{:X}", uint32_t(user_index), uint32_t(flags));
+  } else if (!watching && !testing) {
+    g_state_extras.store(false, std::memory_order_relaxed);
   }
+}
+}  // namespace
+
+// gears-nx (2026-11-21, gyro aiming): called after a successful XamInputGetState with the guest's state (big-endian
+// fields), on the thread that asked (the game's input poll): a port's own input on top of the pad's.
+void (*g_after_input_state)(uint32_t user, void* state) = nullptr;
+
+// Port 1472: XamInputGetState while the diagnostic input_diag_users is on, in a function of its own (it was 4 KB inside it).
+[[gnu::cold, gnu::noinline]] static X_RESULT CountedState(rex::input::InputSystem* is, uint32_t user_index, uint32_t flags,
+                                                          uint32_t actual_user_index, X_INPUT_STATE* input_state) {
+  // peggle2-nx (input_diag_users): [user][0] calls, [1] connected, [2] something held; user 4 = any.
+  static std::atomic<uint32_t> counts[5][3];
+  static std::atomic<int64_t> window_start{0};
+  const uint32_t slot = ((user_index & 0xFF) == 0xFF || (flags & XINPUT_FLAG_ANY_USER)) ? 4 : (user_index & 3);
+  const X_RESULT result = is->GetState(actual_user_index, input_state);
+  if (result != X_ERROR_SUCCESS && input_state && REXCVAR_GET(xam_input_clear_disconnected)) {
+    std::memset(input_state, 0, sizeof(X_INPUT_STATE));
+  }
+  counts[slot][0].fetch_add(1, std::memory_order_relaxed);
+  if (result == X_ERROR_SUCCESS) {
+    counts[slot][1].fetch_add(1, std::memory_order_relaxed);
+    if (input_state && (uint16_t(input_state->gamepad.buttons) || uint8_t(input_state->gamepad.left_trigger) ||
+                        uint8_t(input_state->gamepad.right_trigger)))
+      counts[slot][2].fetch_add(1, std::memory_order_relaxed);
+  }
+  const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(
+                          std::chrono::steady_clock::now().time_since_epoch()).count();
+  int64_t start = window_start.load(std::memory_order_relaxed);
+  if (start == 0) {
+    window_start.compare_exchange_strong(start, now);
+  } else if (now - start >= 10000 && window_start.compare_exchange_strong(start, now)) {
+    std::string line;
+    for (uint32_t u = 0; u < 5; ++u) {
+      const uint32_t calls = counts[u][0].exchange(0), found = counts[u][1].exchange(0),
+                     held = counts[u][2].exchange(0);
+      if (calls)
+        line += fmt::format("{}user {}: {} calls, {} connected, {} with input", line.empty() ? "" : "; ",
+                            u == 4 ? std::string("any") : std::to_string(u), calls, found, held);
+    }
+    REXKRNL_INFO("[input] 10 s of XamInputGetState: {}", line.empty() ? std::string("no calls") : line);
+  }
+  return result;
+}
+
+u32 XamInputGetState_entry(u32 user_index, u32 flags, ppc_ptr_t<X_INPUT_STATE> input_state) {
+  if (g_state_extras.load(std::memory_order_relaxed)) [[unlikely]] StateExtras(user_index, flags);
+  SignInLateGuests();
+  AutoSignInGuests();
 
   if ((flags & 0xFF) && (flags & XINPUT_FLAG_GAMEPAD) == 0) {
     // Ignore any query for other types of devices.
     return X_ERROR_DEVICE_NOT_CONNECTED;
   }
 
-  LogFirstQuery("the state", user_index, flags);
-  if (IsAnyUser(user_index, flags)) {
-    return GetStateAnyUser(input_state);
+  uint32_t actual_user_index = user_index;
+  if ((actual_user_index & 0xFF) == 0xFF || (flags & XINPUT_FLAG_ANY_USER)) {
+    // Always pin user to 0.
+    actual_user_index = 0;
   }
+
   auto* is = input_system();
-  return is->GetState(user_index, input_state);
+  if (REXCVAR_GET(input_diag_users)) [[unlikely]] {
+    return CountedState(is, user_index, flags, actual_user_index, input_state);
+  }
+  const X_RESULT r = is->GetState(actual_user_index, input_state);
+  if (r != X_ERROR_SUCCESS && input_state && REXCVAR_GET(xam_input_clear_disconnected)) {
+    std::memset(input_state, 0, sizeof(X_INPUT_STATE));
+  }
+  if (r == X_ERROR_SUCCESS && input_state && g_after_input_state)  // gears-nx (2026-11-21)
+    g_after_input_state(actual_user_index, static_cast<X_INPUT_STATE*>(input_state));
+  return r;
 }
 
 // https://msdn.microsoft.com/en-us/library/windows/desktop/microsoft.directx_sdk.reference.xinputsetstate(v=vs.85).aspx
@@ -200,6 +273,38 @@ u32 XamInputSetState_entry(u32 user_index, u32 unk, ppc_ptr_t<X_INPUT_VIBRATION>
 }
 
 // https://msdn.microsoft.com/en-us/library/windows/desktop/microsoft.directx_sdk.reference.xinputgetkeystroke(v=vs.85).aspx
+// kanelynch-nx (2026-12-06): a key event from any controller (XUSER_INDEX_ANY / XINPUT_FLAG_ANYUSER) is taken from
+// every user's controllers in turn, with its user in the event, as on the console. It was always user 0's: Kane &
+// Lynch's co-op screen ("press START on a 2nd controller ... whoever presses START becomes Lynch") never saw player 2.
+REXCVAR_DEFINE_BOOL(input_keystroke_any_user, true, "Input",
+                    "A key event asked of any controller comes from controllers 1 to 4 (the event says which). "
+                    "false: only controller 1's, as before");
+
+[[gnu::cold, gnu::noinline]] static void LogAnyUserKeystroke(uint32_t flags) {  // port 1472: out of the function below
+  static std::atomic<int64_t> next{0};
+  const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(
+                          std::chrono::steady_clock::now().time_since_epoch()).count();
+  int64_t due = next.load(std::memory_order_relaxed);
+  if (now >= due && next.compare_exchange_strong(due, now + 1000)) {
+    REXKRNL_INFO("[input] key event asked of any controller (flags {:X})", flags);
+  }
+}
+
+[[gnu::noinline]] X_RESULT GetKeystrokeAnyUser(rex::input::InputSystem* is, uint32_t flags, X_INPUT_KEYSTROKE* keystroke) {
+  if (REXCVAR_GET(input_diag_users)) [[unlikely]] LogAnyUserKeystroke(flags);  // which key-event calls a screen makes, once a second
+  if (!REXCVAR_GET(input_keystroke_any_user)) return is->GetKeystroke(0, flags, keystroke);
+  bool connected = false;
+  for (uint32_t user = 0; user < 4; ++user) {
+    const X_RESULT result = is->GetKeystroke(user, flags, keystroke);
+    if (result == X_ERROR_SUCCESS) {
+      keystroke->user_index = static_cast<uint8_t>(user);
+      return result;
+    }
+    connected = connected || result != X_ERROR_DEVICE_NOT_CONNECTED;
+  }
+  return connected ? X_ERROR_EMPTY : X_ERROR_DEVICE_NOT_CONNECTED;
+}
+
 u32 XamInputGetKeystroke_entry(u32 user_index, u32 flags, ppc_ptr_t<X_INPUT_KEYSTROKE> keystroke) {
   // https://github.com/CodeAsm/ffplay360/blob/master/Common/AtgXime.cpp
   // user index = index or XUSER_INDEX_ANY
@@ -214,11 +319,10 @@ u32 XamInputGetKeystroke_entry(u32 user_index, u32 flags, ppc_ptr_t<X_INPUT_KEYS
     return X_ERROR_DEVICE_NOT_CONNECTED;
   }
 
-  LogFirstQuery("a keystroke", user_index, flags);
-  if (IsAnyUser(user_index, flags)) {
-    return GetKeystrokeAnyUser(flags, keystroke);
-  }
   auto* is = input_system();
+  if ((user_index & 0xFF) == 0xFF || (flags & XINPUT_FLAG_ANY_USER)) {
+    return GetKeystrokeAnyUser(is, flags, keystroke);
+  }
   return is->GetKeystroke(user_index, flags, keystroke);
 }
 
@@ -235,9 +339,10 @@ u32 XamInputGetKeystrokeEx_entry(mapped_u32 user_index_ptr, u32 flags,
   }
 
   uint32_t user_index = *user_index_ptr;
-  LogFirstQuery("a keystroke (Ex)", user_index, flags);
-  auto result = IsAnyUser(user_index, flags) ? GetKeystrokeAnyUser(flags, keystroke)
-                                             : input_system()->GetKeystroke(user_index, flags, keystroke);
+  auto* is = input_system();
+  auto result = ((user_index & 0xFF) == 0xFF || (flags & XINPUT_FLAG_ANY_USER))
+                    ? GetKeystrokeAnyUser(is, flags, keystroke)
+                    : is->GetKeystroke(user_index, flags, keystroke);
   if (XSUCCEEDED(result)) {
     *user_index_ptr = keystroke->user_index;
   }
@@ -249,15 +354,15 @@ i32 XamUserGetDeviceContext_entry(u32 user_index, u32 unk, mapped_u32 out_ptr) {
   // If this function fails they assume zero, so let's fail AND
   // set zero just to be safe.
   *out_ptr = 0;
-  LogFirstQuery("the device context", user_index, unk);
-  if (!user_index || (user_index & 0xFF) == 0xFF) {
-    return X_E_SUCCESS;
+  const i32 result = (!user_index || (user_index & 0xFF) == 0xFF) ? X_E_SUCCESS : X_E_DEVICE_NOT_CONNECTED;
+  if (REXCVAR_GET(input_diag_users)) {
+    // peggle2-nx (input_diag_users): every call while the diagnostic is on (few: the game asks at sign-in changes).
+    static std::atomic<uint32_t> logged{0};
+    if (logged.fetch_add(1, std::memory_order_relaxed) < 400)
+      REXKRNL_INFO("[input] XamUserGetDeviceContext(user {}, {}) -> 0x{:08X}, context 0x{:08X}", uint32_t(user_index),
+                   uint32_t(unk), uint32_t(result), uint32_t(*out_ptr));
   }
-  // usf4-nx: players 2-4 have a controller when one is assigned to them (this used to fail for every user but 0, so
-  // a game asking about player 2 was told the controller was gone).
-  X_INPUT_CAPABILITIES caps{};
-  return input_system()->GetCapabilities(user_index, 0, &caps) == X_ERROR_SUCCESS ? X_E_SUCCESS
-                                                                                  : X_E_DEVICE_NOT_CONNECTED;
+  return result;
 }
 
 }  // namespace xam

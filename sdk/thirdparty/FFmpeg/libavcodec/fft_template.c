@@ -33,6 +33,14 @@
 #include "fft.h"
 #include "fft-internal.h"
 
+/* Port 1497 (host code round, 2026-12-27): the longest transform the decoders named ask for is 2^12 points (config_masseffect_wmv3.h);
+   those of 2^13 to 2^17 had 508 KB of cosine tables in memory, never filled. */
+#if RENUT_NAMED_DECODERS_ONLY && !FFT_FIXED_32
+#define FFT_MAX_BITS 12
+#else
+#define FFT_MAX_BITS 17
+#endif
+
 #if FFT_FIXED_32
 #include "fft_table.h"
 #else /* FFT_FIXED_32 */
@@ -48,11 +56,13 @@ COSTABLE(512);
 COSTABLE(1024);
 COSTABLE(2048);
 COSTABLE(4096);
+#if FFT_MAX_BITS > 12
 COSTABLE(8192);
 COSTABLE(16384);
 COSTABLE(32768);
 COSTABLE(65536);
 COSTABLE(131072);
+#endif
 
 static av_cold void init_ff_cos_tabs(int index)
 {
@@ -86,11 +96,13 @@ INIT_FF_COS_TABS_FUNC(9, 512)
 INIT_FF_COS_TABS_FUNC(10, 1024)
 INIT_FF_COS_TABS_FUNC(11, 2048)
 INIT_FF_COS_TABS_FUNC(12, 4096)
+#if FFT_MAX_BITS > 12
 INIT_FF_COS_TABS_FUNC(13, 8192)
 INIT_FF_COS_TABS_FUNC(14, 16384)
 INIT_FF_COS_TABS_FUNC(15, 32768)
 INIT_FF_COS_TABS_FUNC(16, 65536)
 INIT_FF_COS_TABS_FUNC(17, 131072)
+#endif
 
 static CosTabsInitOnce cos_tabs_init_once[] = {
     { NULL },
@@ -106,11 +118,13 @@ static CosTabsInitOnce cos_tabs_init_once[] = {
     { init_ff_cos_tabs_1024, AV_ONCE_INIT },
     { init_ff_cos_tabs_2048, AV_ONCE_INIT },
     { init_ff_cos_tabs_4096, AV_ONCE_INIT },
+#if FFT_MAX_BITS > 12
     { init_ff_cos_tabs_8192, AV_ONCE_INIT },
     { init_ff_cos_tabs_16384, AV_ONCE_INIT },
     { init_ff_cos_tabs_32768, AV_ONCE_INIT },
     { init_ff_cos_tabs_65536, AV_ONCE_INIT },
     { init_ff_cos_tabs_131072, AV_ONCE_INIT },
+#endif
 };
 
 av_cold void ff_init_ff_cos_tabs(int index)
@@ -129,11 +143,13 @@ COSTABLE_CONST FFTSample * const FFT_NAME(ff_cos_tabs)[] = {
     FFT_NAME(ff_cos_1024),
     FFT_NAME(ff_cos_2048),
     FFT_NAME(ff_cos_4096),
+#if FFT_MAX_BITS > 12
     FFT_NAME(ff_cos_8192),
     FFT_NAME(ff_cos_16384),
     FFT_NAME(ff_cos_32768),
     FFT_NAME(ff_cos_65536),
     FFT_NAME(ff_cos_131072),
+#endif
 };
 
 #endif /* FFT_FIXED_32 */
@@ -216,7 +232,7 @@ av_cold int ff_fft_init(FFTContext *s, int nbits, int inverse)
     s->revtab = NULL;
     s->revtab32 = NULL;
 
-    if (nbits < 2 || nbits > 17)
+    if (nbits < 2 || nbits > FFT_MAX_BITS)
         goto fail;
     s->nbits = nbits;
     n = 1 << nbits;
@@ -664,15 +680,20 @@ DECL_FFT(512,256,128)
 DECL_FFT(1024,512,256)
 DECL_FFT(2048,1024,512)
 DECL_FFT(4096,2048,1024)
+#if FFT_MAX_BITS > 12
 DECL_FFT(8192,4096,2048)
 DECL_FFT(16384,8192,4096)
 DECL_FFT(32768,16384,8192)
 DECL_FFT(65536,32768,16384)
 DECL_FFT(131072,65536,32768)
+#endif
 
 static void (* const fft_dispatch[])(FFTComplex*) = {
     fft4, fft8, fft16, fft32, fft64, fft128, fft256, fft512, fft1024,
-    fft2048, fft4096, fft8192, fft16384, fft32768, fft65536, fft131072
+    fft2048, fft4096,
+#if FFT_MAX_BITS > 12
+    fft8192, fft16384, fft32768, fft65536, fft131072
+#endif
 };
 
 static void fft_calc_c(FFTContext *s, FFTComplex *z)

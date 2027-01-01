@@ -9,10 +9,8 @@
 #include <rex/ui/windowed_app_context_switch.h>
 
 #include <algorithm>
-#include <atomic>
 #include <cstdlib>
 
-#include <rex/cvar.h>
 #include <rex/logging.h>
 #include <rex/ui/window_switch.h>
 
@@ -20,20 +18,9 @@
 
 #include "rex/ui/switch_saltynx.h"
 
-// usf4 0.6.5: on the user's console (2026-10-16), holding Capture to record a clip crashed the game, "too often".
-// The game uses nearly all of the application memory (3281 of 3285 MB), and the system records with the running
-// application's resources. This turns recording off the way games do for scenes they do not want recorded (the
-// capture button then says the software does not allow it). Screenshots are not affected.
-REXCVAR_DEFINE_BOOL(switch_video_recording, false, "Switch",
-                    "Allow video clips (hold Capture). Off by default: recording crashed the game on the console");
-
 namespace rex::ui {
 
 namespace {
-
-std::atomic<bool> g_output_held{false};
-// The one context, for RexSwitchReleaseOutput.
-std::atomic<SwitchWindowedAppContext*> g_context{nullptr};
 
 // Every source of work signals an event, so this only bounds how long a
 // missed signal could go unnoticed.
@@ -69,17 +56,18 @@ struct SwitchWindowedAppContext::Impl {
   // window would not notice. It is polled here, the only place that already loops on its own.
   bool effective_docked = false;
   bool effective_seen_docked = false;
+  // Port 1696: SetTick's, in the counter's ticks.
+  std::function<void()> tick;
+  u64 tick_period = 0, tick_due = 0;
 };
 
 SwitchWindowedAppContext::SwitchWindowedAppContext() : impl_(std::make_unique<Impl>()) {
   // Created here rather than in Initialize: other threads may post functions
   // as soon as the context exists.
   ueventCreate(&impl_->wakeup, true);
-  g_context.store(this);
 }
 
 SwitchWindowedAppContext::~SwitchWindowedAppContext() {
-  g_context.store(nullptr);
   // Execute leftover pending functions before the loop machinery goes away,
   // mirroring the shutdown contract documented in WindowedAppContext.
   ExecutePendingFunctionsFromUIThread();
@@ -103,14 +91,6 @@ bool SwitchWindowedAppContext::Initialize() {
   Result rc = appletSetFocusHandlingMode(AppletFocusHandlingMode_SuspendHomeSleepNotify);
   if (R_FAILED(rc)) {
     REXLOG_WARN("Switch: appletSetFocusHandlingMode failed: 0x{:08X}", rc);
-  }
-  if (!REXCVAR_GET(switch_video_recording)) {
-    rc = appletSetGamePlayRecordingState(false);
-    if (R_FAILED(rc)) {
-      REXLOG_WARN("Switch: could not turn video recording off: 0x{:08X}", rc);
-    } else {
-      REXLOG_INFO("Switch: video recording off (switch_video_recording = false)");
-    }
   }
   appletHook(&impl_->hook_cookie, AppletHookCallback, this);
   impl_->hooked = true;
@@ -143,15 +123,6 @@ void SwitchWindowedAppContext::UnregisterWindow(WindowSwitch* window) {
 
 bool SwitchWindowedAppContext::IsRegistered(const WindowSwitch* window) const {
   return std::find(windows_.begin(), windows_.end(), window) != windows_.end();
-}
-
-void SwitchWindowedAppContext::ReconnectWindowSurfaces() {
-  const std::vector<WindowSwitch*> windows = windows_;
-  for (WindowSwitch* window : windows) {
-    if (IsRegistered(window)) {
-      window->ReconnectSurface();
-    }
-  }
 }
 
 void SwitchWindowedAppContext::OnAppletHook(int hook_type) {
@@ -196,18 +167,39 @@ void SwitchWindowedAppContext::ProcessQuitRequest() {
   }
 }
 
+bool SwitchWindowedAppContext::SetTick(std::function<void()> tick, std::chrono::milliseconds period) {
+  if (!IsInUIThread() || period.count() <= 0) {
+    return false;
+  }
+  impl_->tick = std::move(tick);
+  impl_->tick_period = armNsToTicks(u64(period.count()) * 1'000'000);
+  impl_->tick_due = armGetSystemTick();
+  return true;
+}
+
 int SwitchWindowedAppContext::RunMainMessageLoop() {
+  std::vector<WindowSwitch*> windows;  // (port 1696: its room kept from round to round)
   while (!HasQuitFromUIThread()) {
     s32 index = -1;
+    // Port 1696 (host code round, 2026-12-27): the renderer's tick, 62 times a second for the whole session, came from a thread that slept,
+    // woke, posted a function and woke this one. This wait ends when it is due instead: one thread woken, not two, and nothing posted.
+    u64 timeout = kWaitTimeoutNs;
+    if (impl_->tick) {
+      const s64 left = s64(impl_->tick_due - armGetSystemTick());
+      timeout = left <= 0 ? 0 : std::min<u64>(timeout, armTicksToNs(u64(left)));
+    }
     if (impl_->has_display_resolution_event) {
-      waitMulti(&index, kWaitTimeoutNs, waiterForUEvent(&impl_->wakeup),
+      waitMulti(&index, timeout, waiterForUEvent(&impl_->wakeup),
                 waiterForEvent(appletGetMessageEvent()),
                 waiterForEvent(&impl_->display_resolution_changed));
     } else {
-      waitMulti(&index, kWaitTimeoutNs, waiterForUEvent(&impl_->wakeup),
+      waitMulti(&index, timeout, waiterForUEvent(&impl_->wakeup),
                 waiterForEvent(appletGetMessageEvent()));
     }
-    if (impl_->has_display_resolution_event &&
+    // Port 1696: a wait that ran out has just been told by the kernel that neither event is signalled: they are not asked once more, each
+    // with a call of its own. (An event stays signalled until it is taken here: the next wait ends with it.)
+    const bool told = index >= 0;
+    if (told && impl_->has_display_resolution_event &&
         R_SUCCEEDED(eventWait(&impl_->display_resolution_changed, 0))) {
       // Cleared explicitly: an event that stayed signaled would turn the wait
       // above into a busy loop.
@@ -230,16 +222,20 @@ int SwitchWindowedAppContext::RunMainMessageLoop() {
     }
 
     // Processes every queued applet message and runs the hooks.
-    if (!appletMainLoop()) {
+    if (told && !appletMainLoop()) {
       ProcessQuitRequest();
     }
 
     ExecutePendingFunctionsFromUIThread();
+    if (impl_->tick && !HasQuitFromUIThread() && s64(armGetSystemTick() - impl_->tick_due) >= 0) {
+      impl_->tick_due = armGetSystemTick() + impl_->tick_period;
+      impl_->tick();
+    }
     if (HasQuitFromUIThread()) {
       break;
     }
 
-    const std::vector<WindowSwitch*> windows = windows_;
+    windows.assign(windows_.begin(), windows_.end());
     if (display_changed_) {
       display_changed_ = false;
       for (WindowSwitch* window : windows) {
@@ -267,22 +263,3 @@ int SwitchWindowedAppContext::RunMainMessageLoop() {
 }
 
 }  // namespace rex::ui
-
-extern "C" void RexSwitchHoldOutput(void) {
-  rex::ui::g_output_held.store(true, std::memory_order_release);
-}
-
-extern "C" bool RexSwitchOutputHeld(void) {
-  return rex::ui::g_output_held.load(std::memory_order_acquire);
-}
-
-extern "C" void RexSwitchReleaseOutput(void) {
-  if (!rex::ui::g_output_held.exchange(false, std::memory_order_acq_rel)) {
-    return;
-  }
-  // Windows opened while held have no surface. One opened after this makes its own; a pending call runs once the UI
-  // loop does.
-  if (rex::ui::SwitchWindowedAppContext* context = rex::ui::g_context.load()) {
-    context->CallInUIThreadDeferred([context] { context->ReconnectWindowSurfaces(); });
-  }
-}

@@ -28,6 +28,9 @@ void Update(double fps_second, double fps_average, uint32_t width, uint32_t heig
 // 100 ms for the game to set them again. It also fills in the frame time, from which the FPS
 // average is taken.
 void Beat(uint32_t width, uint32_t height);
+// Port 1243: the FPS row between Update's seconds (the perf thread), and its key.
+void Slide(uint64_t now);
+void SetSliding(bool on);
 
 // Turns all of this on or off (the game passes it from its cvar, before the profile thread starts).
 void Enable(bool enabled);
@@ -52,6 +55,8 @@ ReverseStateNx ReverseState();
 inline void Start() {}
 inline void Update(double, double, uint32_t, uint32_t, uint64_t) {}
 inline void Beat(uint32_t, uint32_t) {}
+inline void Slide(uint64_t) {}
+inline void SetSliding(bool) {}
 inline void Enable(bool) {}
 inline bool BaseMode(bool real) { return real; }
 struct ReverseStateNx {

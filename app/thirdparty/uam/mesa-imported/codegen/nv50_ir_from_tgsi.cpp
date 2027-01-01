@@ -29,6 +29,7 @@
 #include <unordered_map>
 
 extern "C" unsigned nv50_ir_get_banjo_flags();  // banjo-nx (nv50_ir_peephole.cpp)
+extern "C" void nv50_ir_banjo_acts(unsigned flag);  // port 1941 (nv50_ir_peephole.cpp)
 
 #include "codegen/nv50_ir.h"
 #include "codegen/nv50_ir_util.h"
@@ -593,6 +594,7 @@ nv50_ir::DataType Instruction::inferSrcType() const
    case TGSI_OPCODE_UDIV:
    case TGSI_OPCODE_UMOD:
    case TGSI_OPCODE_UMAD:
+   case TGSI_OPCODE_H2OP: // pgr4-nx patch 1
    case TGSI_OPCODE_UMUL:
    case TGSI_OPCODE_UMUL_HI:
    case TGSI_OPCODE_UMAX:
@@ -1188,6 +1190,13 @@ bool Source::scanSource()
       }
    }
    tgsi_parse_free(&parse);
+
+   // Base port 612 (uam patch 14, 2026-12-09): every float multiply of the shader in the Xenos' rule, 0 times anything is
+   // 0 (infinity and NaN too): MUL, MAD, FMA, DP2-4, LRP and DST get dnz, which Maxwell's FMUL / FFMA carry as their FMZ
+   // mode at no cost (Gallium Nine's TGSI_PROPERTY_MUL_ZERO_WINS). XenosRecomp then writes plain products for deko3d. A
+   // shader without inf or NaN operands is unchanged. Banjo flag 536870912: IEEE products, as before.
+   if (!(nv50_ir_get_banjo_flags() & 536870912u))
+      info->io.mul_zero_wins = true;
 
    if (indirectTempArrays.size()) {
       int tempBase = 0;
@@ -2155,8 +2164,10 @@ Converter::fetchSrc(tgsi::Instruction::SrcRegister src, int c, Value *ptr)
             const uint32_t key = uint32_t(idx) << 2 | uint32_t(swz);
             for (auto it = interpCache.rbegin(); it != interpCache.rend(); ++it) {
                auto found = it->find(key);
-               if (found != it->end())
+               if (found != it->end()) {
+                  nv50_ir_banjo_acts(8);  // port 1941: no second interpolation here
                   return found->second;
+               }
             }
             Value *v = interpolate(src, c, NULL);
             if (interpCache.empty())
@@ -2760,7 +2771,10 @@ Converter::handleLOAD(Value *dst0[4])
       // aw4 view of the address window, g_DkAddressWindow4) as one 128-bit load instead of four 32-bit ones, which
       // MemoryOpt does not merge under banjo flag 2 (GlobalOffsetFold). Aligned by construction: the renderer's binding
       // starts on 256 bytes (render/draw.cpp) and the load is element n of 16 bytes. The same words, the same registers.
-      if ((nv50_ir_get_banjo_flags() & 1024) && tgsi.getSrc(0).getFile() == TGSI_FILE_BUFFER && r == 15 && !ind &&
+      // 2026-10-20: and of storage buffer 13 (the fur's skin cache, tools/deko3d_glsl_opt.py pass skinonce: vec4
+      // elements, the renderer's region on 256 bytes).
+      if ((nv50_ir_get_banjo_flags() & 1024) && tgsi.getSrc(0).getFile() == TGSI_FILE_BUFFER && (r == 15 || r == 13) &&
+          !ind &&
           tgsi.getSrc(1).getFile() != TGSI_FILE_IMMEDIATE && !code->bufferAtomics[r] &&
           dst0[0] && dst0[1] && dst0[2] && dst0[3]) {
          bool identity = true;
@@ -2924,6 +2938,24 @@ Converter::handleSTORE()
    switch (tgsi.getDst(0).getFile()) {
    case TGSI_FILE_BUFFER:
    case TGSI_FILE_MEMORY:
+      // banjo-nx (2026-10-20, banjo flag 1024): a whole vec4 to storage buffer 13 (the fur's skin cache,
+      // tools/deko3d_glsl_opt.py pass skinonce) as one 128-bit store instead of four 32-bit ones (MemoryOpt does not
+      // merge global stores under banjo flag 2). Aligned by construction: the renderer's region starts on 256 bytes
+      // (render/draw.cpp) and the store is element n of 16 bytes. The same words in the same places.
+      if ((nv50_ir_get_banjo_flags() & 1024) && tgsi.getDst(0).getFile() == TGSI_FILE_BUFFER && r == 13 && !ind &&
+          tgsi.getSrc(0).getFile() != TGSI_FILE_IMMEDIATE && tgsi.getDst(0).getMask() == 0xF &&
+          !code->bufferAtomics[r]) {
+         // The address last: setIndirect puts it in the first free source, which the data's must not overwrite (as
+         // MemoryOpt::combineSt keeps it after them).
+         Symbol *sym = makeSym(TGSI_FILE_BUFFER, r, -1, 0, 0);
+         Value *addr = fetchSrc(0, 0);
+         Instruction *st = mkStore(OP_STORE, TYPE_B128, sym, NULL, fetchSrc(1, 0));
+         for (c = 1; c < 4; ++c)
+            st->setSrc(c + 1, fetchSrc(1, c));
+         st->setIndirect(0, 0, addr);
+         st->cache = tgsi.getCacheMode();
+         break;
+      }
       for (c = 0; c < 4; ++c) {
          if (!(tgsi.getDst(0).getMask() & (1 << c)))
             continue;
@@ -3594,6 +3626,37 @@ Converter::handleInstruction(const struct tgsi_full_instruction *insn)
          geni->subOp = NV50_IR_SUBOP_SHFL_IDX;
       }
       break;
+   case TGSI_OPCODE_H2OP: {
+      // pgr4-nx patch 1 (packed half precision): dk_h2op(ctl, a, b, c). ctl must be an immediate: bits 0-15 are
+      // OP_H2's subOp (NV50_IR_SUBOP_H2_*), 16 saturate, 17 FTZ (HADD2/HSET2) or FMZ mode 1 (HMUL2/HFMA2),
+      // 18 FMZ mode 2 (HMUL2/HFMA2).
+      if (tgsi.getSrc(0).getFile() != TGSI_FILE_IMMEDIATE) {
+         ERROR("dk_h2op: ctl is not a constant\n");
+         return false;
+      }
+      const uint32_t ctl = tgsi.getSrc(0).getValueU32(0, info);
+      const unsigned kind = NV50_IR_SUBOP_H2_KIND(ctl);
+      if ((ctl >> 19) || ((ctl & NV50_IR_SUBOP_H2_PACK) && ctl != NV50_IR_SUBOP_H2_PACK) ||
+          (kind == 2 && (NV50_IR_SUBOP_H2_ABSA(ctl) || NV50_IR_SUBOP_H2_ABSB(ctl))) ||
+          (kind != 2 && kind != 3 && (ctl & 0x3c00)) || (kind == 3 && (ctl & 0x70000))) {
+         ERROR("dk_h2op: ctl 0x%x is not a valid combination\n", ctl);
+         return false;
+      }
+      FOR_EACH_DST_ENABLED_CHANNEL(0, c, tgsi) {
+         geni = new_Instruction(func, OP_H2, TYPE_U32);
+         geni->setDef(0, dst0[c]);
+         geni->setSrc(0, fetchSrc(1, c));
+         geni->setSrc(1, fetchSrc(2, c));
+         if (kind == 2)
+            geni->setSrc(2, fetchSrc(3, c));
+         geni->subOp = ctl & 0xffff;
+         geni->saturate = (ctl >> 16) & 1;
+         geni->ftz = (ctl >> 17) & 1;
+         geni->dnz = (ctl >> 18) & 1;
+         insert(geni);
+      }
+      break;
+   }
    case TGSI_OPCODE_CLOCK:
       // Stick the 32-bit clock into the high dword of the logical result.
       if (!tgsi.getDst(0).isMasked(0))

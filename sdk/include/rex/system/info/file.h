@@ -65,7 +65,10 @@ struct X_FILE_BASIC_INFORMATION {
   be<uint64_t> last_access_time;
   be<uint64_t> last_write_time;
   be<uint64_t> change_time;
-  be<uint64_t> attributes;
+  // Port 581 (upstream ReXGlue SDK v0.13.0 0eec4fa): a 32-bit word then padding, as the console's FILE_BASIC_INFORMATION
+  // (the base read 64 bits: the attributes in the high half, the padding as the attributes).
+  be<uint32_t> attributes;
+  be<uint32_t> attributes_padding;
 };
 static_assert_size(X_FILE_BASIC_INFORMATION, 0x28);
 
@@ -77,7 +80,7 @@ static_assert_size(X_FILE_INTERNAL_INFORMATION, 8);
 
 // https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/ns-ntifs-_file_rename_information
 struct X_FILE_RENAME_INFORMATION {
-  be<uint32_t> replace_existing;
+  be<uint32_t> replace_existing;  // a BOOLEAN in the first byte; the other three are not set by the XDK (port 1015)
   be<uint32_t> root_dir_handle;
   X_ANSI_STRING ansi_string;
 };

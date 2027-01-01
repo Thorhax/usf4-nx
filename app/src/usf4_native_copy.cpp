@@ -100,9 +100,9 @@ void Audit(Routine& r, uint8_t* base, uint32_t dst, uint32_t src, uint32_t n) {
 // true = copied here; false = the caller runs the original.
 inline bool Native(Routine& r, PPCContext& ctx, uint8_t* base) {
   const int state = StateOf(r, base);
-  if (state != 1) return false;
+  if (__builtin_expect(state != 1, 0)) return false;
   const uint32_t dst = ctx.r3.u32, src = ctx.r4.u32, n = ctx.r5.u32;
-  if (Overlap(dst, src, n) || Wraps(dst, src, n)) return false;
+  if (__builtin_expect(Overlap(dst, src, n) || Wraps(dst, src, n), 0)) return false;
   if (n) std::memcpy(base + dst, base + src, n);
   ctx.r3.u64 = dst;
   g_native_memcpy.UseSampled();

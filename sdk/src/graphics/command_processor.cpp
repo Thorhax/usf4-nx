@@ -13,6 +13,8 @@
 #include <cinttypes>
 #include <cmath>
 #include <cstring>
+#include <set>
+#include <string>
 #include <string_view>
 
 #include <fmt/format.h>
@@ -25,6 +27,7 @@
 #include <rex/graphics/flags.h>
 #include <rex/graphics/graphics_system.h>
 #include <rex/graphics/pipeline/texture/info.h>
+#include <rex/graphics/readback_filter.h>  // port 2055 (tested)
 #include <rex/graphics/sampler_info.h>
 #include <rex/graphics/xenos.h>
 #include <rex/logging.h>
@@ -36,6 +39,13 @@
 #include <rex/system/user_module.h>
 
 REXCVAR_DEFINE_BOOL(vsync, true, "GPU", "Enable vertical sync");
+
+// Port 770 (2026-12-14, upstream ReXGlue SDK v0.15.0, its d3c0c71b of 2026-12-13, with Graine25; BSD 3-Clause).
+REXCVAR_DEFINE_BOOL(ring_publish_before_wait, true, "GPU",
+                    "The command ring's read position is written back for the game before the ring waits for the game "
+                    "(WAIT_REG_MEM): a game may wait for room in the ring before it writes what the ring waits for "
+                    "(upstream ReXGlue v0.15.0). false: the position as of the last whole step, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 REXCVAR_DEFINE_BOOL(clear_memory_page_state, true, "GPU",
                     "Refresh page-valid state from GPU-written memory at frame end. "
@@ -53,6 +63,17 @@ REXCVAR_DEFINE_STRING(readback_resolve, "none", "GPU",
                       " full: Immediate sync readback (accurate but stalls)")
     .allowed({"none", "fast", "some", "full"})
     .lifecycle(rex::cvar::Lifecycle::kHotReload);
+
+// Port 2055 (brazuca-nx, xsaja, 2026-12-28; the emulated GPU, for a port's reference pictures): its game makes the teams' shirts on the GPU and
+// builds the textures from them on the CPU: black without a read-back, right with "full", which on every resolve spoiled another one (the
+// picture's brightness) that the CPU also reads.
+REXCVAR_DEFINE_STRING(readback_resolve_filter, "", "GPU",
+                      "With readback_resolve on: only the resolves listed are copied back, as format:length between commas (k_8_8_8_8:0x400000; "
+                      "* for any). Empty: every resolve")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(readback_resolve_log, false, "GPU",
+                    "Log each resolve (format and length) that readback_resolve sees, once, and whether readback_resolve_filter lets it through")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 REXCVAR_DEFINE_BOOL(readback_resolve_half_pixel_offset, false, "GPU",
                     "When draw resolution scaling is active, sample from the center of each "
@@ -183,6 +204,23 @@ ReadbackResolveMode CommandProcessor::GetReadbackResolveMode(
   }
   return legacy_readback_resolve_enabled ? ReadbackResolveMode::kFast
                                          : ReadbackResolveMode::kDisabled;
+}
+
+// Port 2055: see readback_resolve_filter. The command processor's thread alone.
+bool CommandProcessor::ReadBackThisResolve(uint32_t written_length) {
+  static const std::string filter = REXCVAR_GET(readback_resolve_filter);
+  static const bool log = REXCVAR_GET(readback_resolve_log);
+  if (filter.empty() && !log) return true;
+  const uint32_t dest_format = uint32_t(register_file_->Get<reg::RB_COPY_DEST_INFO>().copy_dest_format);
+  const FormatInfo* const info = FormatInfo::Get(dest_format);
+  const std::string_view name = info && info->name ? info->name : "";
+  const bool allowed = ReadbackFilterAllows(filter, name, written_length);
+  if (log) {
+    static std::set<uint64_t> seen;
+    if (seen.size() < 4096 && seen.insert(uint64_t(dest_format) << 32 | written_length).second)
+      REXGPU_INFO("readback_resolve: {}:{:#x}, {}", name, written_length, allowed ? "read back" : "left out by readback_resolve_filter");
+  }
+  return allowed;
 }
 
 bool CommandProcessor::IsReadbackMemexportEnabled(bool legacy_backend_flag) const {
@@ -324,6 +362,23 @@ bool CommandProcessor::SetupContext() {
 void CommandProcessor::ShutdownContext() {}
 
 void CommandProcessor::InitializeRingBuffer(uint32_t ptr, uint32_t size_log2) {
+  // fable2-nx (2026-11-25, the emulated GPU hanging at the first frame): Fable calls VdInitializeRingBuffer three times,
+  // the last from another guest thread after it has already kicked commands into the ring. Moving the ring under the
+  // running GPU thread lost its place, so the change is made on the GPU thread, between batches; and a ring initialized
+  // again starts empty, its write pointer at 0 as well as its read pointer (the game writes it from 0 again).
+  if (worker_running_ && worker_thread_ && !system::XThread::IsInThread(worker_thread_.get())) {
+    thread::Fence fence;
+    CallInThread([this, ptr, size_log2, &fence]() {
+      InitializeRingBuffer(ptr, size_log2);
+      fence.Signal();
+    });
+#if !REX_PLATFORM_SWITCH
+    write_ptr_index_event_->Set();
+#endif
+    fence.Wait();
+    return;
+  }
+  write_ptr_index_ = 0;
   read_ptr_index_ = 0;
   primary_buffer_ptr_ = ptr;
   primary_buffer_size_ = uint32_t(1) << (size_log2 + 3);
@@ -668,7 +723,9 @@ uint32_t CommandProcessor::ExecutePrimaryBuffer(uint32_t read_index, uint32_t wr
                                               : 0x100u;
   uint32_t published = read_index;
 
+  primary_reader_ = &reader;  // port 770
   do {
+    primary_packet_start_ = uint32_t(reader.read_offset() / sizeof(uint32_t));
     if (!ExecutePacket(&reader)) {
       // This probably should be fatal - but we're going to continue anyways.
       REXGPU_ERROR("**** PRIMARY RINGBUFFER: Failed to execute packet.");
@@ -687,6 +744,7 @@ uint32_t CommandProcessor::ExecutePrimaryBuffer(uint32_t read_index, uint32_t wr
       }
     }
   } while (reader.read_count());
+  primary_reader_ = nullptr;
 
   OnPrimaryBufferEnd();
 
@@ -1050,6 +1108,7 @@ bool CommandProcessor::ExecutePacketType3_WAIT_REG_MEM(memory::RingBuffer* reade
   bool is_memory = (wait_info & 0x10) != 0;
 
   bool matched = false;
+  bool published = false;  // port 770
   do {
     uint32_t value = 0;
     if (is_memory) {
@@ -1090,6 +1149,17 @@ bool CommandProcessor::ExecutePacketType3_WAIT_REG_MEM(memory::RingBuffer* reade
         break;
     }
     if (!matched) {
+      // Port 770: everything before this packet is done (a wait inside an indirect buffer: before the packet that started
+      // the buffer), so the game may have its room in the ring now.
+      if (!published) {
+        published = true;
+        static const bool publish = REXCVAR_GET(ring_publish_before_wait);
+        if (publish && primary_reader_ && read_ptr_writeback_ptr_) {
+          memory::store_and_swap<uint32_t>(
+              memory_->TranslatePhysical(read_ptr_writeback_ptr_),
+              reader == primary_reader_ ? uint32_t(reader->read_offset() / sizeof(uint32_t)) : primary_packet_start_);
+        }
+      }
       // Wait.
       if (wait >= 0x100) {
         PrepareForWait();

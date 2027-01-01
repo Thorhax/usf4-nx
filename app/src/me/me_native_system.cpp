@@ -1525,18 +1525,11 @@ class NativeGraphicsSystem final : public rex::system::IGraphicsSystem {
     const auto interval =
         std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(1.0 / hz));
     auto next = Clock::now() + interval;
-    uint64_t last_swap = rex::kernel::xboxkrnl::VdSwapCount();
+    uint64_t last_swap = 0;
     auto last_vblank = Clock::now();
     bool idle = false;  // sa2_vsync_relaxed: nobody asked within the grace period (regular ticks)
     while (active_.load(std::memory_order_acquire)) {
-      if (rex::kernel::xboxkrnl::VblankPerSwap()) {  // deterministic runs (cvar vblank_per_swap, see the SDK)
-        if (rex::kernel::xboxkrnl::WaitSwapForVblank(last_swap, active_)) {
-          counter_.fetch_add(1, std::memory_order_relaxed);
-          Interrupt(0, 2);
-        }
-        next = Clock::now() + interval;
-        continue;
-      }
+      (void)last_swap;
       if (g_vsync_relaxed.active) {
         // Asked for (the ring waits): the vblank at once, or at the earliest 1/60 s after the previous one. Nobody
         // asking: the regular ticks once the grace period ran out. The times are the vblanks' slots (when each was

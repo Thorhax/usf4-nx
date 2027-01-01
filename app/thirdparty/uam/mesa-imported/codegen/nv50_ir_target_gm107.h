@@ -21,6 +21,7 @@ public:
    virtual bool isBarrierRequired(const Instruction *) const;
 
    virtual bool canDualIssue(const Instruction *, const Instruction *) const;
+   int dualIssueClassOf(const Instruction *) const;  // pgr3-nx
    virtual int getLatency(const Instruction *) const;
    virtual int getReadLatency(const Instruction *) const;
 

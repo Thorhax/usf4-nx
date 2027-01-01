@@ -40,7 +40,7 @@ static const DummyDeviceInfo dummy_hdd_device_info_ = {
     DummyDeviceId::HDD, DeviceType::HDD,
     20ull * ONE_GB,  // 20GB
     3ull * ONE_GB,   // 3GB, so it looks a little used.
-    u"Dummy HDD",
+    u"Hard Drive",  // port 1257 (nfsmw-nx): games show it to the player; the 360's own name for it
 };
 static const DummyDeviceInfo dummy_odd_device_info_ = {
     DummyDeviceId::ODD, DeviceType::ODD,

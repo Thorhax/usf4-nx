@@ -78,8 +78,9 @@ u32 CreateFileA_entry(mapped_string lpFileName, u32 dwDesiredAccess, u32 dwShare
     return kInvalidHandleValue;
   }
 
-  auto* xfile = new rex::system::XFile(ks, vfs_file, true);
-  auto handle = xfile->handle();
+  auto file =
+      rex::system::object_ref<rex::system::XFile>(new rex::system::XFile(ks, vfs_file, true));
+  auto handle = file->handle();
   REXKRNL_NOISY_DEBUG("rexcrt_CreateFileA: '{}' -> handle={:#x}", path, handle);
   return handle;
 }
@@ -285,7 +286,8 @@ u32 FindFirstFileA_entry(mapped_string lpFileName, mapped_void lpFindFileData) {
     return kInvalidHandleValue;
   }
 
-  auto* xfile = new rex::system::XFile(ks, vfs_file, true);
+  auto xfile =
+      rex::system::object_ref<rex::system::XFile>(new rex::system::XFile(ks, vfs_file, true));
   xfile->SetFindPattern(pattern);
 
   auto* entry = xfile->FindNext();
@@ -342,7 +344,7 @@ u32 MoveFileA_entry(mapped_string lpExistingFileName, mapped_string lpNewFileNam
     return 0;
   }
 
-  X_STATUS rename_status = src_entry->Rename(rex::to_path(dst));
+  X_STATUS rename_status = src_entry->Rename(rex::to_path(dst), /*replace_existing=*/false);  // port 1015
   if (rename_status != X_STATUS_SUCCESS) {
     REXKRNL_DEBUG("rexcrt_MoveFileA: rename failed '{}' -> '{}': {:#x}", src, dst, rename_status);
     return 0;

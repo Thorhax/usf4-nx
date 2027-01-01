@@ -16,7 +16,6 @@
 #include <atomic>
 #include <chrono>
 #include <string>
-#include <thread>
 
 #include <rex/cvar.h>
 #include <rex/graphics/pipeline/texture/info.h>
@@ -30,25 +29,14 @@
 #include <rex/hook.h>
 #include <rex/types.h>
 #include <rex/runtime.h>
+#include <rex/thread.h>
+#include <rex/system/display_registers.h>  // port 2070: the blanks' grid
 #include <rex/system/export_resolver.h>
+#include <rex/system/function_dispatcher.h>
 #include <rex/system/kernel_state.h>
+#include <rex/system/xthread.h>
 #include <rex/system/xtypes.h>
 #include <rex/ui/flags.h>
-
-REXCVAR_DEFINE_BOOL(vblank_per_swap, false, "GPU",
-                    "One guest vblank per frame the game swaps instead of one per 1/60 s: game logic that ticks per "
-                    "vblank no longer depends on the host speed (deterministic runs to compare renderers)");
-REXCVAR_DEFINE_INT32(vblank_per_swap_timeout_ms, 100, "GPU",
-                     "vblank_per_swap: a vblank anyway after this long without a swap (loading screens)")
-    .range(1, 10000);
-REXCVAR_DEFINE_INT32(diag_vdswap_delay_us, 0, "GPU",
-                     "Test only: VdSwap spins this long first (a slower game frame on a fast PC: the 60 -> 30 fall of "
-                     "fixed vsync, and sa2_vsync_relaxed, can be measured without the console)")
-    .range(0, 1000000);
-REXCVAR_DEFINE_INT32(vblank_per_swap_min_us, 16667, "GPU",
-                     "vblank_per_swap: at least this long between two vblanks (16667 = at most 60 frames a second, so "
-                     "a video recorder sees every frame; 0 = as fast as the host goes)")
-    .range(0, 1000000);
 
 namespace {
 // Display gamma type: 0 - linear, 1 - sRGB (CRT), 2 - BT.709 (HDTV), 3 - power
@@ -329,14 +317,69 @@ u32 VdEnableDisableClockGating_entry(u32 enabled) {
   return 0;
 }
 
+// asura-nx (v1.0.0): with no GPU emulation (Renut), a host thread calls the guest's graphics interrupt callback as a
+// vblank (r3 = 0) every 16.67 ms, and the read-pointer write-back address is kept (unused). Off: the calls are ignored
+// with a warning, as before. Port 2070 (2026-12-28): the blanks lie on a grid of the video mode's rate (each came 16.67 ms
+// after the last call's end), and the register the handler asks first says that it is one (rex/system/display_registers.h).
+REXCVAR_DEFINE_BOOL(asura_vd_interrupt_fallback, false, "Kernel",
+                    "Without a GPU emulation (Renut), VdSetGraphicsInterruptCallback's callback is run as a 60 Hz "
+                    "vblank from a host thread (asura-nx). false: the call is ignored, as before. Read when called")
+    .lifecycle(::rex::cvar::Lifecycle::kInitOnly);
+
+static std::atomic<uint32_t> g_vblank_callback{0};
+static std::atomic<uint32_t> g_vblank_user_data{0};
+static std::atomic<bool> g_vblank_running{false};
+static object_ref<XHostThread> g_vblank_thread;
+static std::atomic<uint32_t> g_vd_writeback_ptr{0};
+
 void VdSetGraphicsInterruptCallback_entry(u32 callback, mapped_void user_data) {
   // callback takes 2 params
   // r3 = bool 0/1 - 0 is normal interrupt, 1 is some acquire/lock mumble
   // r4 = user_data (r4 of VdSetGraphicsInterruptCallback)
-  auto* graphics_system = REX_KERNEL_STATE()->emulator()->graphics_system();
+  auto* ks = REX_KERNEL_STATE();
+  auto* graphics_system = ks->emulator()->graphics_system();
   if (!graphics_system) {
-    static std::atomic<bool> warned{false};
-    WarnNoGpuEmulation("VdSetGraphicsInterruptCallback", warned);
+    if (!REXCVAR_GET(asura_vd_interrupt_fallback)) {
+      static std::atomic<bool> warned{false};
+      WarnNoGpuEmulation("VdSetGraphicsInterruptCallback", warned);
+      return;
+    }
+    g_vblank_callback.store(callback, std::memory_order_release);
+    g_vblank_user_data.store(user_data.guest_address(), std::memory_order_release);
+    REXKRNL_INFO("VdSetGraphicsInterruptCallback fallback: callback={:08X}, user_data={:08X}",
+                 callback, user_data.guest_address());
+    if (!g_vblank_running.exchange(true)) {
+      g_vblank_thread = object_ref<XHostThread>(
+          new XHostThread(ks, 128 * 1024, 0, [ks]() {
+            auto* thread = XThread::GetCurrentThread();
+            assert_not_null(thread);
+            thread->set_name("GPU VSync Fallback");
+            thread->SetActiveCpu(2);
+            namespace grid = rex::system::display_registers;
+            const auto now_ns = [] {
+              return int64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                 std::chrono::steady_clock::now().time_since_epoch())
+                                 .count());
+            };
+            const int64_t period = grid::PeriodNs(double(GetConfiguredVideoModeRefreshRate()));
+            int64_t due = now_ns() + period;
+            while (g_vblank_running.load(std::memory_order_acquire)) {
+              uint32_t cb = g_vblank_callback.load(std::memory_order_acquire);
+              uint32_t ud = g_vblank_user_data.load(std::memory_order_acquire);
+              if (cb) {
+                uint64_t args[] = {0, ud};
+                ks->function_dispatcher()->ExecuteInterrupt(thread->thread_state(), cb, args, 2);
+              }
+              const int64_t now = now_ns();
+              if (now < due) {
+                rex::thread::Sleep(std::chrono::microseconds((due - now) / 1000 + 1));
+              }
+              due = grid::NextDue(due, now_ns(), period);
+            }
+            return 0;
+          }));
+      g_vblank_thread->Create();
+    }
     return;
   }
   graphics_system->SetInterruptCallback(callback, user_data.guest_address());
@@ -359,6 +402,12 @@ void VdEnableRingBufferRPtrWriteBack_entry(mapped_void ptr, i32 block_size_log2)
   // r4 = log2(block size), 6, usually --- <=19
   auto* graphics_system = REX_KERNEL_STATE()->emulator()->graphics_system();
   if (!graphics_system) {
+    if (REXCVAR_GET(asura_vd_interrupt_fallback)) {  // asura-nx: kept (nothing reads it yet)
+      g_vd_writeback_ptr.store(ptr.guest_address(), std::memory_order_release);
+      REXKRNL_INFO("VdEnableRingBufferRPtrWriteBack fallback: ptr={:08X}, block_size_log2={}",
+                   ptr.guest_address(), block_size_log2);
+      return;
+    }
     static std::atomic<bool> warned{false};
     WarnNoGpuEmulation("VdEnableRingBufferRPtrWriteBack", warned);
     return;
@@ -454,40 +503,6 @@ u32 VdRetrainEDRAM_entry(u32 unk0, u32 unk1, u32 unk2, u32 unk3, u32 unk4, u32 u
   return 0;
 }
 
-namespace {
-std::atomic<uint64_t> g_vd_swaps{0};
-}  // namespace
-
-uint64_t VdSwapCount() {
-  return g_vd_swaps.load(std::memory_order_acquire);
-}
-
-bool VblankPerSwap() {
-  return REXCVAR_GET(vblank_per_swap);
-}
-
-bool WaitSwapForVblank(uint64_t& last_swap, const std::atomic<bool>& running) {
-  // One vblank thread runs at a time (the emulated GPU's or a native renderer's).
-  static auto last_vblank = std::chrono::steady_clock::now();
-  const auto earliest = last_vblank + std::chrono::microseconds(REXCVAR_GET(vblank_per_swap_min_us));
-  const auto deadline = std::chrono::steady_clock::now() +
-                        std::chrono::milliseconds(REXCVAR_GET(vblank_per_swap_timeout_ms));
-  while (running.load(std::memory_order_acquire)) {
-    const auto now = std::chrono::steady_clock::now();
-    const uint64_t swaps = VdSwapCount();
-    if ((swaps != last_swap && now >= earliest) || now >= deadline) {
-      last_swap = swaps;
-      last_vblank = now;
-      return true;
-    }
-    if (swaps != last_swap && earliest - now > std::chrono::milliseconds(2))
-      std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    else
-      std::this_thread::yield();
-  }
-  return false;
-}
-
 void VdSwap_entry(mapped_void buffer_ptr,      // ptr into primary ringbuffer
                   mapped_void fetch_ptr,       // frontbuffer Direct3D 9 texture header fetch
                   mapped_void unk2,            // system writeback ptr
@@ -496,12 +511,6 @@ void VdSwap_entry(mapped_void buffer_ptr,      // ptr into primary ringbuffer
                   mapped_u32 frontbuffer_ptr,  // ptr to frontbuffer address
                   mapped_u32 texture_format_ptr, mapped_u32 color_space_ptr, mapped_u32 width,
                   mapped_u32 height) {
-  if (const int32_t delay = REXCVAR_GET(diag_vdswap_delay_us); delay > 0) [[unlikely]] {
-    // Busy, like the game's own work (a sleep would round to the host timer).
-    const auto until = std::chrono::steady_clock::now() + std::chrono::microseconds(delay);
-    while (std::chrono::steady_clock::now() < until) {
-    }
-  }
   // All of these parameters are REQUIRED.
   assert(buffer_ptr);
   assert(fetch_ptr);
@@ -575,7 +584,6 @@ void VdSwap_entry(mapped_void buffer_ptr,      // ptr into primary ringbuffer
   for (uint32_t i = offset; i < 64; i++) {
     dwords[i] = xenos::MakePacketType2();
   }
-  g_vd_swaps.fetch_add(1, std::memory_order_release);
 }
 
 void RegisterVideoExports(rex::runtime::ExportResolver* export_resolver,

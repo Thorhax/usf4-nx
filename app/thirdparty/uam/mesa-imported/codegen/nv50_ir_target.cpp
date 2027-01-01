@@ -58,6 +58,7 @@ const uint8_t Target::operationSrcNr[] =
    3,                      // SHFL
    1,                      // VOTE
    1,                      // BUFQ
+   3,                      // H2 (pgr4-nx patch 1)
    0
 };
 
@@ -136,6 +137,8 @@ const OpClass Target::operationClass[] =
    OPCLASS_OTHER,
    // BUFQ
    OPCLASS_OTHER,
+   // H2 (pgr4-nx patch 1)
+   OPCLASS_ARITH,
    OPCLASS_PSEUDO // LAST
 };
 
@@ -148,10 +151,8 @@ Target *Target::create(unsigned int chipset)
 {
    STATIC_ASSERT(ARRAY_SIZE(operationSrcNr) == OP_LAST + 1);
    STATIC_ASSERT(ARRAY_SIZE(operationClass) == OP_LAST + 1);
-   switch (chipset & ~0xf) {
-   case 0x110:
-   case 0x120:
-   case 0x130:
+   switch (chipset) {
+   case Target::chipset: // port 1495: the only one (it was every 0x110 to 0x13f)
       return getTargetGM107(chipset);
 #if 0 // fincs-edit
    case 0xc0:

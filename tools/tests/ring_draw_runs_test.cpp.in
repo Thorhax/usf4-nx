@@ -1,0 +1,521 @@
+// ring_draw_runs_test.py puts the draw runs of backend/render_thread.cpp in the three places below, with a POINT() in front of every
+// statement of them, and builds this.
+#include <algorithm>
+#include <atomic>
+#include <bit>
+#include <chrono>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <mutex>
+#include <random>
+#include <semaphore>
+#include <string>
+#include <thread>
+#include <utility>
+#include <vector>
+
+#include "renut_engine/gpu/backend/load_word.h"
+using renut::gpu::LoadWord;
+int32_t g_turns = 16;
+bool g_guard = true;
+int KeyValue(const char *name) { return !std::strcmp(name, "renut_ring_run_late_guard") ? int(g_guard) : g_turns; }
+struct Chain { Chain &range(int, int) { return *this; } Chain &lifecycle(int) { return *this; } };
+namespace rex::cvar { struct Lifecycle { static constexpr int kInitOnly = 0; }; }
+#define REXCVAR_DEFINE_INT32(name, value, ...) [[maybe_unused]] static Chain reg_##name = Chain()
+#define REXCVAR_DEFINE_BOOL(name, value, ...) [[maybe_unused]] static Chain reg_##name = Chain()
+#define RGPU_WARN(...) ((void)0)
+namespace banjo::renut_gpu { int g_ab_off_plain = 0; }
+#define REXCVAR_GET(name) KeyValue(#name)
+uint64_t kRingSlots = 64;  // small: the runs' slots come round often ('late' has the program's)
+constexpr uint32_t kRingRunDraws = 12;
+inline uint32_t RingRunLimit() { return 12; }
+struct PushHot { bool on = false; uint32_t run_limit = 12; } g_push_hot;
+// Port 1654: a draw is counted into its run by an exchange that orders nothing, after a store with release of its own ('written'). A core like the
+// Switch's may show the exchange first. No PC does, so 'g_count_first' makes it so: the draw is counted, then come its words, then 'written'.
+struct PushLook { std::atomic<bool> count_apart{true}; std::atomic<uintptr_t> run_owner{0}; } g_push_look;  // (run_owner: port 1637)
+bool g_count_first = false, g_no_wait = false;
+alignas(64) char g_unwritten[64];  // what stands in the draw's place until then
+
+// ---- one thread at a time ('turns' and 'late'): the threads change only here, as a seed says
+constexpr int kDrawers = 3, kRender = kDrawers, kAll = kDrawers + 1;
+bool g_steps_on = false;
+thread_local int t_me = -1;
+void (*g_at_point)() = nullptr;
+inline void POINT() {
+  if (g_steps_on) [[unlikely]]
+    g_at_point();
+}
+void WaitForRoom();
+void LateStop();
+void LateStopOpening();
+
+struct Item { void (*plain)(void *) = nullptr; void *arg = nullptr; const void *prefetch[2] = {}; uint16_t prefetch1_lines = 0; bool locked = false; };
+struct alignas(64) RingSlot { std::atomic<uint64_t> seq{0}; Item item; std::atomic<uint32_t> run{0}; };
+RingSlot *g_ring = nullptr;
+std::atomic<uint64_t> g_enqueue{0};
+inline bool RingReady(uint64_t pos) { return g_ring[pos & (kRingSlots - 1)].seq.load(std::memory_order_acquire) == pos + 1; }
+RingSlot *ClaimRingSlot(uint64_t &pos) {
+  POINT();
+  pos = g_enqueue.load(std::memory_order_relaxed);
+  for (;;) {
+    RingSlot *slot = &g_ring[pos & (kRingSlots - 1)];
+    const int64_t diff = int64_t(slot->seq.load(std::memory_order_acquire) - pos);
+    if (diff == 0) {
+      if (g_enqueue.compare_exchange_weak(pos, pos + 1, std::memory_order_seq_cst, std::memory_order_relaxed)) {
+        POINT();
+        return slot;
+      }
+    } else {
+      if (diff < 0)
+        WaitForRoom();
+      pos = g_enqueue.load(std::memory_order_relaxed);
+    }
+  }
+}
+void PublishRingSlot(RingSlot *slot, uint64_t pos, bool) {
+  POINT();
+  slot->seq.store(pos + 1, std::memory_order_seq_cst);
+  POINT();
+}
+
+@STATE@
+@OWNER@
+void RunRingDraws(void *arg) {
+  const RingDrawRun &run = *static_cast<const RingDrawRun *>(arg);
+  const uint32_t n = uint32_t(run.state.load(std::memory_order_acquire) & kRunCount);
+  for (uint32_t i = 0; i < n; ++i) {
+    POINT();
+    run.fn(run.draw[i].arg);
+  }
+}
+@RUNS@
+
+void PushAlone(void (*fn)(void *), void *arg) {  // any other push
+  uint64_t pos;
+  RingSlot *slot = ClaimRingSlot(pos);
+  CloseEarlierRun(pos);
+  slot->item = Item{fn, arg};
+  PublishRingSlot(slot, pos, true);
+}
+void PushDraw(void (*fn)(void *), void *arg) {
+  if (!g_count_first)  // (either half of the A/B, from draw to draw)
+    g_push_look.count_apart = g_enqueue.load(std::memory_order_relaxed) & 1;
+  // port 1413: the push's usual way first, as QueuePrefetchedPlain has it, then a run of the general way's
+  if (RingRunAppendOpen(fn, arg, nullptr, 0, 12) || RingRunAppend(fn, arg, nullptr, 0))
+    return;
+  PushAlone(fn, arg);
+}
+// The render thread: the item at 'pos' run, if there is one.
+bool RunNext(uint64_t &pos) {
+  if (!RingReady(pos))
+    CloseRingRun(pos, 3, false);
+  if (!RingReady(pos))
+    return false;
+  RingSlot &slot = g_ring[pos & (kRingSlots - 1)];
+  slot.item.plain(slot.item.arg);
+  slot.item.plain = nullptr;
+  slot.seq.store(pos + kRingSlots, std::memory_order_release);
+  ++pos;
+  return true;
+}
+void NewRing(uint64_t slots) {
+  if (slots != kRingSlots || !g_ring) {
+    kRingSlots = slots;
+    delete[] g_ring;
+    delete[] g_ring_runs;
+    g_ring = new RingSlot[slots];
+    g_ring_runs = new RingDrawRun[slots];
+  }
+  for (uint64_t i = 0; i < slots; ++i) {
+    g_ring[i].seq.store(i);
+    g_ring[i].item = {};
+    g_ring[i].run.store(0);
+    g_ring_runs[i].state.store(0);
+  }
+  g_ring_run_next = 0;
+  g_enqueue = 0;
+  g_open_run = 0;
+  g_ring_run_owner = 0;
+  g_ring_run_others = 0;
+  g_ring_run_turns = 0;
+  for (RingRunState &s : g_ring_run_states) {
+@CLEAR@
+  }
+}
+
+uint64_t RunsClosed() {  // (port 1651: those closed full stand with their thread's state)
+  uint64_t both = 0;
+  for (const auto &c : g_ring_run_closes)
+    both += c.load();
+  for (const RingRunState &s : g_ring_run_states)
+    both += s.full.load();
+  return both;
+}
+
+// ---- 'late': the fault itself, the program's ring and number of turns. A thread is stopped between the look at its run and
+// the writes; another one draws until the runs have come round to that one's number (port 1651: they are numbered as they are opened, not by
+// their slots; the ring has gone round by then) and has it open; the first one goes on.
+struct Late { std::binary_semaphore stopped{0}, go_on{0}; } g_late;
+std::string g_late_seen;
+void LateDraw(void *arg) { g_late_seen += *static_cast<char *>(arg); }
+void DrawNothing(void *) {}
+bool g_stop_there = false, g_stop_opening = false;
+void LateStop() {  // (in front of the writes in AppendToOpenRun)
+  if (t_me == 0 && std::exchange(g_stop_there, false)) {
+    g_late.stopped.release();
+    g_late.go_on.acquire();
+  }
+}
+void LateStopOpening() {  // (in OpenRingRun: its slot claimed, its run not named yet)
+  if (t_me == 0 && std::exchange(g_stop_opening, false)) {
+    g_late.stopped.release();
+    g_late.go_on.acquire();
+  }
+}
+bool LateWrite(uint64_t slots, bool draws_only, uint64_t &draws, uint64_t &items) {
+  NewRing(slots);
+  g_late_seen.clear();
+  uint64_t pos = 0;
+  draws = 0;
+  std::string letters = "ab1234567";
+  std::thread first([&] {
+    t_me = 0;
+    PushDraw(&LateDraw, &letters[0]);
+    g_stop_there = true;
+    PushDraw(&LateDraw, &letters[1]);
+  });
+  g_late.stopped.acquire();
+  t_me = 1;
+  static char dot = '.';
+  // the others draw: the first run closed, the drawing thread changed after g_turns draws, the ring round
+  const auto step = [&](bool draw) {
+    if (draw)
+      PushDraw(&DrawNothing, &dot), ++draws;
+    else
+      PushAlone(&DrawNothing, &dot);
+    while (g_enqueue.load() - pos > slots / 2)
+      RunNext(pos);
+  };
+  while (RingRunOwnerIsMe() ? g_enqueue.load() < slots || (draws_only && g_ring_run_next.load() < slots) : true)
+    step(draws_only || !RingRunOwnerIsMe());
+  if (!draws_only)
+    g_ring_run_next = uint32_t(slots);  // (as if a run had been in each of those slots)
+  while (RunNext(pos)) {  // (and the open run closed: the next draw opens the one with the stopped thread's number)
+  }
+  items = g_enqueue.load();
+  for (int i = 2; i < 9; ++i)
+    PushDraw(&LateDraw, &letters[size_t(i)]);
+  g_late.go_on.release();
+  first.join();
+  while (RunNext(pos)) {
+  }
+  return g_late_seen == "a1234567b";
+}
+// The same thread stopped twice: as it opens a run, until another one is the drawing thread (which cannot see that run yet),
+// and in front of the writes, if it still gets there.
+bool LateOpening(uint64_t slots) {
+  NewRing(slots);
+  g_late_seen.clear();
+  uint64_t pos = 0;
+  std::string letters = "ab1234567";
+  std::binary_semaphore pushed{0}, closed{0};
+  std::thread first([&] {
+    t_me = 0;
+    PushDraw(&LateDraw, &letters[0]);
+    pushed.release();
+    closed.acquire();
+    g_stop_opening = g_stop_there = true;
+    PushDraw(&LateDraw, &letters[1]);
+    if (std::exchange(g_stop_there, false))
+      g_late.stopped.release(), g_late.go_on.acquire();  // (it never came to the writes)
+  });
+  t_me = 1;
+  static char dot = '.';
+  pushed.acquire();
+  PushAlone(&DrawNothing, &dot);  // (closes the first run)
+  closed.release();
+  g_late.stopped.acquire();
+  const uint64_t there = g_enqueue.load() - 1;
+  const uint32_t there_run = g_ring_run_next.load() - 1;
+  while (!RingRunOwnerIsMe())
+    PushDraw(&DrawNothing, &dot);
+  g_late.go_on.release();
+  g_late.stopped.acquire();
+  while (g_enqueue.load() < there + slots) {
+    PushAlone(&DrawNothing, &dot);
+    while (g_enqueue.load() - pos > slots / 2)
+      RunNext(pos);
+  }
+  g_ring_run_next = uint32_t(slots) + there_run;
+  while (RunNext(pos)) {
+  }
+  for (int i = 2; i < 9; ++i)
+    PushDraw(&LateDraw, &letters[size_t(i)]);
+  g_late.go_on.release();
+  first.join();
+  while (RunNext(pos)) {
+  }
+  return g_late_seen == "ab1234567";
+}
+
+// ---- 'turns': rounds of draws by three threads and the render thread, one of them at a time. At any POINT() another one may go on;
+// the one that stood there waits a few steps or some thousand (stopped, as by the game or the system), several at once. What a
+// round does follows from its number alone, however busy the PC is.
+struct Turn { std::binary_semaphore go{0}; } g_turn[kAll], g_round_over;
+struct Mark { uint64_t begun, ended; uint32_t runs; };
+std::vector<Mark> g_marks;
+std::minstd_rand g_pick;
+uint64_t g_step = 0, g_clock = 0, g_next_change = 0, g_until[kAll], g_latest_begun = 0, g_bad_order = 0, g_run_draws = 0, g_to_run = 0;
+bool g_over[kAll];
+int g_leave = 0;
+uint32_t g_long = 0, g_stop_in = 3;  // the longest a thread is stopped, in steps, and at one change in how many
+void ChangeThread(uint64_t mine_waits) {
+  g_until[t_me] = g_step + mine_waits;
+  int best = -1, ready[kAll], n = 0;
+  for (int t = 0; t < kAll; ++t) {
+    if (g_over[t])
+      continue;
+    if (g_until[t] <= g_step)
+      ready[n++] = t;
+    if (best < 0 || g_until[t] < g_until[best])
+      best = t;
+  }
+  const int next = n ? ready[g_pick() % uint32_t(n)] : best;
+  if (!n)
+    g_step = g_until[best];
+  g_next_change = g_step + 1 + (g_pick() % 4 ? g_pick() % 40 : g_pick() % 1500);
+  if (next == t_me)
+    return;
+  g_turn[next].go.release();
+  g_turn[t_me].go.acquire();
+}
+void TurnPoint() {
+  if (++g_step < g_next_change)
+    return;
+  ChangeThread(t_me != kRender && g_pick() % g_stop_in == 0 ? g_pick() % g_long : 0);
+}
+void WaitForRoom() {
+  if (g_steps_on)
+    ChangeThread(1 + g_pick() % 200);
+  else
+    std::this_thread::yield();
+}
+void TurnDraw(void *arg) {
+  Mark &m = *static_cast<Mark *>(arg);
+  ++g_run_draws;
+  ++m.runs;
+  g_bad_order += m.ended && m.ended < g_latest_begun;  // one pushed after this push was over has run already
+  g_latest_begun = std::max(g_latest_begun, m.begun);
+}
+void Over() {  // this thread's part of the round: the next one goes on, the last one ends the round
+  g_over[t_me] = true;
+  int next = -1;
+  for (int t = 0; t < kAll; ++t)
+    if (!g_over[t] && (next < 0 || g_until[t] < g_until[next]))
+      next = t;
+  if (next < 0)
+    g_round_over.go.release();
+  else
+    g_step = std::max(g_step, g_until[next]), g_turn[next].go.release();
+}
+struct TurnsSeen { uint64_t lost = 0, twice = 0, order = 0, bad_rounds = 0, draws = 0, changes = 0, runs = 0, in_runs = 0; };
+TurnsSeen Turns(uint32_t rounds, uint32_t first_seed, uint32_t draws, bool states_taken) {
+  TurnsSeen seen;
+  std::atomic<uint32_t> round{0};
+  g_at_point = &TurnPoint;
+  g_marks.assign(size_t(draws) * kDrawers, {});
+  std::vector<std::thread> threads;
+  g_leave = 0;
+  for (int t = 0; t < kDrawers; ++t)
+    threads.emplace_back([&, t] {
+      t_me = t;
+      for (;;) {
+        g_turn[t].go.acquire();
+        if (g_leave)
+          return;
+        std::minstd_rand r(first_seed + round * 7919u + uint32_t(t));
+        const uint32_t others = 2 + r() % 30;
+        for (uint32_t i = 0; i < draws; ++i) {
+          Mark &m = g_marks[size_t(t) * draws + i];
+          m.begun = ++g_clock;
+          if (r() % others == 0)
+            PushAlone(&TurnDraw, &m);
+          else
+            PushDraw(&TurnDraw, &m);
+          m.ended = ++g_clock;
+          POINT();
+        }
+        Over();
+      }
+    });
+  threads.emplace_back([&] {
+    t_me = kRender;
+    for (;;) {
+      g_turn[kRender].go.acquire();
+      if (g_leave)
+        return;
+      for (uint64_t pos = 0; g_run_draws < g_to_run;) {
+        if (RunNext(pos)) {
+          POINT();
+          continue;
+        }
+        if (g_over[0] && g_over[1] && g_over[2] && pos == g_enqueue.load())
+          break;  // (draws lost)
+        ChangeThread(1 + g_pick() % 200);
+      }
+      Over();
+    }
+  });
+  for (; round < rounds; ++round) {
+    NewRing(64);
+    if (states_taken) {
+@TAKEN@
+    }
+    for (auto &c : g_ring_run_closes)
+      c = 0;
+    std::fill(g_marks.begin(), g_marks.end(), Mark{});
+    g_pick.seed(first_seed + round);
+    // (Port 1651: a run's buffer comes round after 64 runs, not 64 items. The others get that far only while they are seldom stopped themselves.)
+    const bool far = draws >= 1000 && round % 4 != 1;
+    g_long = far ? 40000 : round % 4 ? 6000 : 300;
+    g_stop_in = far ? 40 : 3;
+    g_step = g_clock = g_latest_begun = g_bad_order = g_run_draws = 0;
+    g_next_change = 1;
+    g_to_run = g_marks.size();
+    std::fill(std::begin(g_until), std::end(g_until), 0);
+    std::fill(std::begin(g_over), std::end(g_over), false);
+    g_steps_on = true;
+    g_turn[0].go.release();
+    g_round_over.go.acquire();
+    g_steps_on = false;
+    uint64_t lost = 0, twice = 0;
+    for (const Mark &m : g_marks) {
+      lost += m.runs == 0;
+      twice += m.runs > 1;
+    }
+    seen.lost += lost;
+    seen.twice += twice;
+    seen.order += g_bad_order;
+    seen.bad_rounds += lost || twice || g_bad_order;
+    seen.draws += g_run_draws;
+    seen.changes += g_ring_run_turns.load();
+    const uint64_t closed = RunsClosed();
+    seen.runs += closed >> 32;
+    seen.in_runs += uint32_t(closed);
+  }
+  g_leave = 1;
+  for (auto &t : g_turn)
+    t.go.release();
+  for (auto &t : threads)
+    t.join();
+  return seen;
+}
+
+// ---- 'free': four threads on their own cores, as they come
+constexpr int kThreads = 4;
+constexpr uint64_t kDraws = 60000;
+uint64_t g_next[kThreads], g_run = 0, g_wrong = 0, g_ordered = 0;  // the render thread's
+struct Draw { uint32_t thread; uint64_t number, order; };         // order: of all threads' ordered pushes, or 0
+void DrawOne(void *arg) {
+  const Draw &d = *static_cast<Draw *>(arg);
+  ++g_run;
+  g_wrong += d.number != g_next[d.thread];
+  g_next[d.thread] = d.number + 1;
+  if (d.order) {
+    g_wrong += d.order <= g_ordered;
+    g_ordered = d.order;
+  }
+}
+bool Free() {
+  NewRing(64);
+  std::vector<std::vector<Draw>> draws(kThreads, std::vector<Draw>(kDraws));
+  std::mutex ordered;
+  uint64_t order = 0;
+  std::vector<std::thread> threads;
+  for (int t = 0; t < kThreads; ++t)
+    threads.emplace_back([&, t] {
+      std::minstd_rand r(77 + t);
+      for (uint64_t i = 0; i < kDraws;) {
+        const uint64_t burst = std::min<uint64_t>(kDraws - i, 1 + r() % 200);
+        const bool together = r() % 3 == 0;  // a whole burst in an order the other threads keep to
+        std::unique_lock lock(ordered, std::defer_lock);
+        if (together)
+          lock.lock();
+        for (uint64_t k = 0; k < burst; ++k, ++i) {
+          draws[t][i] = {uint32_t(t), i, together ? ++order : 0};
+          PushDraw(&DrawOne, &draws[t][i]);
+        }
+        if (lock.owns_lock())
+          lock.unlock();
+        if (r() % 4 == 0)
+          std::this_thread::sleep_for(std::chrono::microseconds(r() % 300));
+      }
+    });
+  // (no limit on the whole: a busy PC takes its time. A minute without a single draw is the end.)
+  auto last = std::chrono::steady_clock::now();
+  for (uint64_t pos = 0; g_run < kThreads * kDraws;) {
+    if (RunNext(pos)) {
+      last = {};
+      continue;
+    }
+    std::this_thread::yield();
+    const auto now = std::chrono::steady_clock::now();
+    if (last == std::chrono::steady_clock::time_point{})
+      last = now;
+    else if (now - last > std::chrono::seconds(60))
+      break;
+  }
+  const uint64_t closed = RunsClosed() >> 32, closed_draws = uint32_t(RunsClosed());  // port 1413: one word holds both
+  const bool ok = g_run == kThreads * kDraws && !g_wrong && closed && closed_draws <= g_run;
+  std::printf("%s: %llu of %llu draws run, %llu out of their order, %llu runs of %llu draws, the drawing thread changed %llu times\n",
+              ok ? "PASS" : "FAIL", (unsigned long long)g_run, (unsigned long long)(kThreads * kDraws), (unsigned long long)g_wrong,
+              (unsigned long long)closed, (unsigned long long)closed_draws, (unsigned long long)g_ring_run_turns.load());
+  std::fflush(stdout);
+  if (!ok)
+    std::_Exit(1);  // (threads may still stand in a full ring)
+  for (auto &t : threads)
+    t.join();
+  return ok;
+}
+
+// free TURNS | late GUARD | turns GUARD TURNS ROUNDS SEED DRAWS [taken]: 0 when every draw ran once and in order
+// (in front of any: 'first', port 1654: a draw is seen counted before it is written; 'nowait': and nobody waits for it)
+int main(int argc, char **argv) {
+  for (; argc > 1 && (!std::strcmp(argv[1], "first") || !std::strcmp(argv[1], "nowait")); --argc, ++argv)
+    (argv[1][0] == 'f' ? g_count_first : g_no_wait) = true;
+  const std::string what = argc > 1 ? argv[1] : "free";
+  const auto number = [&](int i, int otherwise) { return argc > i ? std::atoi(argv[i]) : otherwise; };
+  if (what == "late") {
+    g_guard = number(2, 1) != 0;
+    g_turns = 2048;
+    bool ok = true;
+    for (const bool draws_only : {false, true}) {
+      uint64_t draws = 0, items = 0;
+      const bool good = LateWrite(uint64_t(1) << 14, draws_only, draws, items);
+      std::printf("%s: stopped while others pushed %llu draws in %llu items%s: ran %s\n", good ? "PASS" : "FAIL", (unsigned long long)draws,
+                  (unsigned long long)items, draws_only ? " (draws alone)" : "", g_late_seen.c_str());
+      ok = ok && good;
+    }
+    if (argc > 3) {  // 'opening' (only a text with port 1296 has that place)
+      const bool good = LateOpening(uint64_t(1) << 14);
+      std::printf("%s: stopped as it opened a run, and again: ran %s\n", good ? "PASS" : "FAIL", g_late_seen.c_str());
+      ok = ok && good;
+    }
+    return ok ? 0 : 1;
+  }
+  if (what == "turns") {
+    g_guard = number(2, 1) != 0;
+    g_turns = number(3, 16);
+    const TurnsSeen s = Turns(uint32_t(number(4, 1000)), uint32_t(number(5, 1)), uint32_t(number(6, 400)), argc > 7);
+    const bool ok = !s.bad_rounds && s.draws;
+    std::printf("%s: %d rounds, %llu draws, %llu of them in %llu runs, the drawing thread changed %llu times: %llu rounds wrong (%llu draws "
+                "lost, %llu run twice, %llu out of order)\n", ok ? "PASS" : "FAIL", number(4, 1000), (unsigned long long)s.draws,
+                (unsigned long long)s.in_runs, (unsigned long long)s.runs, (unsigned long long)s.changes, (unsigned long long)s.bad_rounds,
+                (unsigned long long)s.lost, (unsigned long long)s.twice, (unsigned long long)s.order);
+    return ok ? 0 : 1;
+  }
+  g_turns = number(2, 16);
+  return Free() ? 0 : 1;
+}

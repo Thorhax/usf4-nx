@@ -16,7 +16,12 @@
 #include <rex/cvar.h>
 #include <rex/hook.h>
 #include <rex/logging.h>
+#if __has_include(<rex/system/wait_watch.h>)
 #include <rex/system/wait_watch.h>
+#define USF4_HAS_WAIT_WATCH 1
+#else
+#define USF4_HAS_WAIT_WATCH 0
+#endif
 
 #include "renut_engine/gpu/sa2_renut_yield.h"  // sa2_renderer = "renut": Renut's Swap
 #include "sa2_capture.h"
@@ -97,8 +102,8 @@ void ApplyTestClockOverride() {
     REXLOG_WARN("[clocks] usf4_test_clock_override '{}': not CPU_MHZ,GPU_MHZ", spec);
     return;
   }
-  const bool ok = rex::ui::switch_sysclk::SetCpuGpuOverride(uint32_t(std::lround(cpu * 1000.0)) * 1000u,
-                                                          uint32_t(std::lround(gpu * 1000.0)) * 1000u);
+  const bool ok = false;  // SetCpuGpuOverride removed in ultimate base SDK (stock clocks target)
+  (void)cpu; (void)gpu;
   REXLOG_WARN("[clocks] usf4_test_clock_override: CPU {} MHz, GPU {} MHz: {}", cpu, gpu, ok ? "set" : "FAILED");
 }
 
@@ -127,7 +132,9 @@ void StartStallWatch() {
       still_ms += 250;
       if (still_ms >= next_report_ms) {
         const std::string why = fmt::format("no frame for {:.1f} s (frame {})", still_ms / 1000.0, now);
+#if USF4_HAS_WAIT_WATCH
         rex::system::wait_watch::Dump(why.c_str());
+#endif
         next_report_ms += 10000;
       }
     }

@@ -40,6 +40,9 @@ if(REXGLUE_PLATFORM_SWITCH)
     set(PLUME_SWITCH_NVK_LIBRARY "${REXGLUE_SWITCH_NVK_SDK}/lib/libvulkan.a" CACHE FILEPATH "" FORCE)
     # sa2-nx (2026-10-20): REXGLUE_SWITCH_NO_NVK (the test builds): no NVK driver in the NRO, for plume too.
     set(PLUME_SWITCH_NO_NVK "${REXGLUE_SWITCH_NO_NVK}" CACHE BOOL "" FORCE)
+    if(REXGLUE_SWITCH_NO_NVK)
+        set(PLUME_SWITCH_NVK_LINK OFF CACHE BOOL "" FORCE)
+    endif()
     # banjo-nx (2026-10-17): plume's deko3d back end (renut_gpu_backend = "deko3d", docs/deko3d-renderer.md) and the
     # uam it compiles shader variants with on the console.
     set(PLUME_SWITCH_UAM_DIR "${CMAKE_SOURCE_DIR}/thirdparty/uam" CACHE PATH "" FORCE)
@@ -106,20 +109,16 @@ add_library(sa2_renut_gpu OBJECT
     "${CMAKE_SOURCE_DIR}/src/renut_engine/gpu/banjo_renut_tuning.cpp"
     "${CMAKE_SOURCE_DIR}/src/renut_engine/gpu/banjo_renut_checks.cpp"
     "${CMAKE_SOURCE_DIR}/src/renut_engine/gpu/banjo_renut_record.cpp"
+    # renut_nx_ultimate_base (Port 2099): universal renderer optimizations, GPU round & host50 modules.
+    "${CMAKE_SOURCE_DIR}/src/renut_engine/gpu/ultimate.cpp"
+    "${CMAKE_SOURCE_DIR}/src/renut_engine/gpu/sasrt_gpu_round.cpp"
+    "${CMAKE_SOURCE_DIR}/src/renut_engine/gpu/ssasr_host50.cpp"
     # banjo-nx (2026-10-19, latency batch 3): the display's refresh for the frame limiter (it reads the presents' fences)
     "${CMAKE_SOURCE_DIR}/src/renut_engine/display_sync.cpp"
-    "${CMAKE_SOURCE_DIR}/src/renut_engine/perf/frame_stats.cpp"
-    # sa2-nx: banjo-nx's SDK and generated-code pieces the renderer uses (the frame latency probe from futari-nx, the
-    # store cards switched off), app-side here.
-    "${CMAKE_SOURCE_DIR}/src/renut_engine/sa2_compat/frame_latency.cpp"
-    "${CMAKE_SOURCE_DIR}/src/renut_engine/sa2_compat/sa2_compat.cpp"
-    # sa2-nx: the game's frames at its presentation interval (the console's vertical blank).
-    "${CMAKE_SOURCE_DIR}/src/renut_engine/gpu/sa2_renut_pacing.cpp")
+    "${CMAKE_SOURCE_DIR}/src/renut_engine/perf/frame_stats.cpp")
 target_include_directories(sa2_renut_gpu PRIVATE
     "${CMAKE_SOURCE_DIR}"
     "${CMAKE_SOURCE_DIR}/src"
-    # sa2-nx: banjo-nx's headers the renderer's tuning includes, answered by SA2's (cpu/banjo_enhancements.h, ...).
-    "${CMAKE_SOURCE_DIR}/src/renut_engine/sa2_compat"
     "${REXGLUE_ENTRYPOINT_INCLUDE_DIR}"
     # banjo_renut_tuning.cpp: the Switch thread helpers (threading_switch.h, through src/me/me_platform_compat.h).
     "${REXSDK_DIR}/src/core")
@@ -141,7 +140,7 @@ if(COMMAND rexglue_apply_target_settings)
     rexglue_apply_target_settings(sa2_renut_gpu)
 endif()
 renut_gpu_setup(sa2_renut_gpu)
-target_compile_definitions(sa2_renut_gpu PRIVATE SA2_RENUT_RENDERER=1)
+target_compile_definitions(sa2_renut_gpu PRIVATE SA2_RENUT_RENDERER=1 KATAMARI_RENUT_HOOKS=1)
 if(REXGLUE_PLATFORM_SWITCH AND REXGLUE_SWITCH_NO_NVK)
     # sa2-nx (2026-10-20): no Vulkan driver in this build: Renut on deko3d whatever sa2_renderer / renut_gpu_backend
     # say (per source, so nothing else recompiles).

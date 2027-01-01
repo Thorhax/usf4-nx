@@ -163,6 +163,11 @@ class CodegenContext {
   void setHasDllModules(bool has) { has_dll_modules_ = has; }
   bool hasDllModules() const { return has_dll_modules_; }
 
+  // street12-nx (2026-11-28): where this module's dispatch table goes when its usual place (the image end) would run
+  // into another module's image (project_recompiler.cpp); 0 = the image end.
+  void setFunctionTableBase(uint32_t base) { function_table_base_ = base; }
+  uint32_t functionTableBase() const { return function_table_base_; }
+
  private:
   CodegenContext() = default;
 
@@ -174,6 +179,7 @@ class CodegenContext {
   std::filesystem::path configDir_;  ///< Directory containing config file (for relative paths)
   bool is_dll_module_ = false;       ///< True if this module is a DLL (shared library output)
   bool has_dll_modules_ = false;     ///< True if the project has DLL modules (multi-binary)
+  uint32_t function_table_base_ = 0;  ///< street12-nx: relocated dispatch table, 0 = image end
 };
 
 }  // namespace rex::codegen

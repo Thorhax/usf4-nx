@@ -25,6 +25,7 @@
 
 #include <rex/logging.h>
 #include <rex/ppc/context.h>
+#include <rex/ppc/export_records.h>
 #include <rex/system/kernel_state.h>
 #include <rex/system/thread_state.h>
 #include <rex/system/xmemory.h>
@@ -35,7 +36,14 @@ namespace rex::ppc {
 //=============================================================================
 // Global PPC Function Registry (for runtime ordinal lookup)
 //=============================================================================
-// Populated by static constructors from XAM_EXPORT / XBOXKRNL_EXPORT macros.
+// Populated by static constructors from XAM_EXPORT / XBOXKRNL_EXPORT macros. (Port 1926: on the Switch these are records of the program,
+// rex/ppc/export_records.h; the vector holds what a file registers itself with a PPCFuncRegistrar.)
+#if REX_EXPORT_RECORDS
+extern "C" {
+extern const char __start_rex_exports[] __attribute__((weak, visibility("hidden")));
+extern const char __stop_rex_exports[] __attribute__((weak, visibility("hidden")));
+}
+#endif
 
 inline std::vector<std::pair<const char*, PPCFunc*>>& GetPPCFuncRegistry() {
   static std::vector<std::pair<const char*, PPCFunc*>> registry;
@@ -43,6 +51,10 @@ inline std::vector<std::pair<const char*, PPCFunc*>>& GetPPCFuncRegistry() {
 }
 
 inline PPCFunc* FindPPCFuncByName(const char* name) {
+#if REX_EXPORT_RECORDS
+  if (PPCFunc* const func = detail::FindExport<PPCFunc>(__start_rex_exports, __stop_rex_exports, name))
+    return func;
+#endif
   for (auto& [n, f] : GetPPCFuncRegistry()) {
     if (std::strcmp(n, name) == 0)
       return f;
@@ -51,8 +63,10 @@ inline PPCFunc* FindPPCFuncByName(const char* name) {
 }
 
 namespace detail {
+// Port 1460 (host code round, 2026-12-27; idea 6602): the constructor out of line. 2,900 exports each had the vector's growth and
+// the registry's guard in line in the program's static initialisation (about 68 bytes an export, 20 now).
 struct PPCFuncRegistrar {
-  PPCFuncRegistrar(const char* name, PPCFunc* func) {
+  [[gnu::cold, gnu::noinline]] PPCFuncRegistrar(const char* name, PPCFunc* func) {
     GetPPCFuncRegistry().emplace_back(name, func);
   }
 };
@@ -100,7 +114,40 @@ struct arg_count_t {
 // Argument Translator
 //=============================================================================
 
+// renut-ultimate (2026-11-16, port 143; tw2de_nx's): kernel_u64_args_whole (sdk/src/system/kernel_state.cpp, off by
+// default): a 64-bit integer argument of an export is read whole. Without it GetIntegerArgumentValue keeps the low
+// word, which the 32-bit arguments want (their registers may carry a sign extension), so a u64 lost its high word:
+// XamFormatDateString / XamFormatTimeString's FILETIME, XamNotifyCreateListener's mask (tw2de_nx: an XUID of
+// XamContentAggregateCreateEnumerator came as 00000000BABEBABE and listed no content). Set once at the kernel's start.
+extern bool g_u64_args_whole;
+
 struct ArgTranslator {
+  // The 64-bit form (g_u64_args_whole): the register whole, or the stack slot's 8 bytes at r1 + 0x50 + 8 * (arg - 8)
+  // (GetIntegerArgumentValue reads the slot's low word at + 0x54).
+  static uint64_t GetInteger64ArgumentValue(const PPCContext& ctx, uint8_t* base, size_t arg) noexcept {
+    switch (arg) {
+      case 0:
+        return ctx.r3.u64;
+      case 1:
+        return ctx.r4.u64;
+      case 2:
+        return ctx.r5.u64;
+      case 3:
+        return ctx.r6.u64;
+      case 4:
+        return ctx.r7.u64;
+      case 5:
+        return ctx.r8.u64;
+      case 6:
+        return ctx.r9.u64;
+      case 7:
+        return ctx.r10.u64;
+      default:
+        break;
+    }
+    return __builtin_bswap64(*rex::memory::GuestPtr<uint64_t*>(base, ctx.r1.u32 + 0x50 + ((arg - 8) * 8)));
+  }
+
   // Get integer argument value from register or stack
   static constexpr uint64_t GetIntegerArgumentValue(const PPCContext& ctx, uint8_t* base,
                                                     size_t arg) noexcept {
@@ -279,6 +326,10 @@ struct ArgTranslator {
   static constexpr T GetValue(PPCContext& ctx, uint8_t* base, size_t idx) noexcept {
     if constexpr (is_precise_v<T>) {
       return static_cast<T>(GetPrecisionArgumentValue(ctx, base, idx));
+    } else if constexpr (std::is_integral_v<T> && sizeof(T) == 8) {
+      // Port 143 (kernel_u64_args_whole).
+      return static_cast<T>(g_u64_args_whole ? GetInteger64ArgumentValue(ctx, base, idx)
+                                             : GetIntegerArgumentValue(ctx, base, idx));
     } else {
       return static_cast<T>(GetIntegerArgumentValue(ctx, base, idx));
     }
@@ -402,8 +453,10 @@ void _translate_args_to_guest(PPCContext& ctx, uint8_t* base, std::tuple<TArgs..
 //=============================================================================
 // Calls a native C++ function with arguments extracted from PPC context
 
+// banjo-nx (2026-10-19, CPU proposal 25): inlined into its one caller, the hook's REX_FUNC body (it was a second
+// call per export).
 template <auto Func>
-__attribute__((noinline)) void HostToGuestFunction(PPCContext& ctx, uint8_t* base) {
+[[gnu::always_inline]] inline void HostToGuestFunction(PPCContext& ctx, uint8_t* base) {
   using ret_t = decltype(std::apply(Func, function_args(Func)));
 
   auto args = function_args(Func);
@@ -414,8 +467,9 @@ __attribute__((noinline)) void HostToGuestFunction(PPCContext& ctx, uint8_t* bas
   } else {
     auto v = std::apply(Func, args);
 
-    // Memory barrier to ensure compiler doesn't reorder
-    asm volatile("" ::: "memory");
+    // banjo-nx (2026-10-19, CPU proposal 25): no compiler barrier here. It made everything the shim held go back to
+    // memory and ordered nothing another observer sees: ctx belongs to this thread, and the call to Func is opaque
+    // (whatever it wrote is in memory before it returns).
 
     if constexpr (std::is_pointer<ret_t>()) {
       if (v != nullptr) {
@@ -469,8 +523,10 @@ T GuestToHostFunction(const TFunction& func, TArgs&&... argv) {
 
   _translate_args_to_guest(newCtx, base, args);
 
-  if constexpr (std::is_function_v<TFunction>) {
-    func(newCtx, base);
+  // Port 788 (pgr3-nx): a PPCFunc pointer, a game function's name or a function itself: through the gate that sets x27 on the Switch
+  // (rex/ppc/fixed_ctx.h). It was called as it stood: InsertCallback's callbacks (gpu/guest/callbacks.cpp) entered the game without its registers.
+  if constexpr (std::is_convertible_v<const TFunction&, PPCFunc*>) {
+    CallGuest(func, newCtx, base);
   } else if constexpr (std::is_integral_v<TFunction>) {
     (void)func;
   } else {

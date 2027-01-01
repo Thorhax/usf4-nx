@@ -35,11 +35,15 @@
  * (saves, profiles) never use the index: their contents change under us.
  *
  * Format (host byte order; the file is only ever read by the machine that wrote it):
- *   header  : "RXVFSIDX" | u32 version | u32 0 | u64 entry count | u64 body size | u64 FNV-1a(body)
+ *   header  : "RXVFSIDX" | u32 version | u32 flags | u64 entry count | u64 body size | u64 FNV-1a(body)
+ *             (flags: 0 from this file's SaveIndex; 1 made by a web installer, port 266: below)
  *   body    : str host path | dir(root)
  *   dir     : u8 children complete | u32 child count | child * count
- *   child   : u8 type (0 file, 1 dir) | str name | u64 size | u64 create | u64 access | u64 write
- *             | dir (only when type == 1)
+ *   child   : u8 type (0 file, 1 dir) | str name | u64 size | u8 kinds | [u64 guest size | str guest name]
+ *             | u64 create | u64 access | u64 write | dir (only when type == 1)
+ *             (version 4: size is a file's size on the SD, as the listing has it; kinds is HostPathEntry's
+ *             kIndex* flags of a stand-in, .lz4b / .hevc / .opcm / .xmo / .xmop, and only a stand-in carries
+ *             the size and the name the guest sees)
  *   str     : u32 length | bytes
  */
 
@@ -134,7 +138,20 @@ bool ListLight(const std::string& path, std::vector<LightEntry>* output) {
 namespace {
 
 constexpr char kMagic[8] = {'R', 'X', 'V', 'F', 'S', 'I', 'D', 'X'};
-constexpr uint32_t kVersion = 1;
+// 2: rr6-nx (2026-11-21), children in host_path_device.cpp's AnswerRank order (an index of 1 may hold NAME.lz4b
+// before NAME.hevc); sasrt-nx (2026-11-21): and NAME.xmo / NAME.xmop (base port 259).
+// 4: port 264 (culdcept-nx's two-size index of 2026-11-20, for every kind of port 259): a file's size on the SD and a
+// stand-in's decision. Versions 1-2 kept the size the guest sees, which for a stand-in never matched the SD's
+// listing, so a game folder with any stand-in failed validation and every start did the full scan (Culdcept: 22.8 s
+// on the console, 237 ms from the index). Not 3: futari-nx's own index of 2026-11-22 is a version 3 of another
+// layout (culdcept-nx's and nights-nx's are a 2 of another layout).
+constexpr uint32_t kVersion = 4;
+// Port 266 (2026-11-24, the user: "why can't the installer build the folder scan index itself", "Yes, build it"): an index
+// the web installer made (renut_nx_ultimate_installer lib/vfs_index.js), so the first start skips the full scan. It names
+// the package's folder (/switch/<package>/game_root); a player may have put it under another name, so only the last
+// component must match, and it is always validated against the card (vfs_validate_index or not): anything different
+// on the card and it is dropped for the full scan, which then writes this file's own index.
+constexpr uint32_t kFlagInstaller = 1;
 constexpr size_t kHeader = 8 + 4 + 4 + 8 + 8 + 8;
 // Sanity limits for parsing a damaged file: nothing in a game folder comes close.
 constexpr uint32_t kMaxName = 4096;
@@ -199,6 +216,9 @@ using Key = std::tuple<std::string, bool, uint64_t>;
 using namespace vfs_index;
 
 std::filesystem::path HostPathDevice::PathIndex() const {
+  if (!index_override_.empty()) {  // port 542: a DLC package's own file
+    return index_override_;
+  }
   const std::string& configured = REXCVAR_GET(vfs_path_index);
   if (!configured.empty()) {
     return rex::to_path(configured);
@@ -212,7 +232,7 @@ std::filesystem::path HostPathDevice::PathIndex() const {
 }
 
 bool HostPathDevice::ActiveIndex() const {
-  return read_only_ && REXCVAR_GET(vfs_index);
+  return (read_only_ || !index_override_.empty()) && REXCVAR_GET(vfs_index);  // port 542: a DLC package too
 }
 
 namespace {
@@ -227,7 +247,13 @@ void SerializeDirectory(Writer& w, HostPathEntry* dir, uint64_t* count) {
     // The name exactly as the host listing returned it (host_path's last component), which is
     // what PopulateEntry fed to HostPathEntry::Create.
     w.String(rex::path_to_utf8(child->host_path().filename()));
-    w.Pod<uint64_t>(uint64_t(child->size()));
+    w.Pod<uint64_t>(is_dir ? uint64_t(child->size()) : child->disk_size());
+    const uint8_t kinds = is_dir ? 0 : child->index_kinds();
+    w.Pod<uint8_t>(kinds);
+    if (kinds) {
+      w.Pod<uint64_t>(uint64_t(child->size()));
+      w.String(child->name());
+    }
     w.Pod<uint64_t>(child->create_timestamp());
     w.Pod<uint64_t>(child->access_timestamp());
     w.Pod<uint64_t>(child->write_timestamp());
@@ -285,12 +311,13 @@ bool HostPathDevice::SaveIndex(HostPathEntry* root, uint64_t inputs, std::string
    * Windows') refuses to replace an existing file, so on failure the old one is removed first and
    * the rename retried. In that window there is no index at all, which only means one more full scan.
    */
-  // std::filesystem::rename takes the native path type (wide on Windows).
-  std::filesystem::rename(temporal, path, ec);
-  if (ec) {
+  // banjo-nx: std::filesystem::rename instead of std::rename, which takes char* (path is wchar_t on Windows).
+  std::error_code rename_ec;
+  std::filesystem::rename(temporal, path, rename_ec);
+  if (rename_ec) {
     std::filesystem::remove(path, ec);
-    std::filesystem::rename(temporal, path, ec);
-    if (ec) {
+    std::filesystem::rename(temporal, path, rename_ec);
+    if (rename_ec) {
       std::filesystem::remove(temporal, ec);
       *reason = "could not rename to " + rex::path_to_utf8(path);
       return false;
@@ -321,8 +348,12 @@ bool BuildDirectory(Context& ctx, Reader& r, HostPathEntry* dir, int depth,
     FileInfo info;
     std::string name;
     uint64_t size = 0, ct = 0, at = 0, wt = 0;
-    if (!r.Pod(&type) || type > 1 || !r.String(&name, kMaxName) || name.empty() ||
-        !r.Pod(&size) || !r.Pod(&ct) || !r.Pod(&at) || !r.Pod(&wt)) {
+    HostPathEntry::IndexHint hint;
+    if (!r.Pod(&type) || type > 1 || !r.String(&name, kMaxName) || name.empty() || !r.Pod(&size) ||
+        !r.Pod(&hint.kinds) || hint.kinds > 31 ||
+        (hint.kinds && (type != 0 || !r.Pod(&hint.size) || !r.String(&hint.guest_name, kMaxName) ||
+                        hint.guest_name.empty())) ||
+        !r.Pod(&ct) || !r.Pod(&at) || !r.Pod(&wt)) {
       ctx.reason = "corrupt data";
       return false;
     }
@@ -333,7 +364,7 @@ bool BuildDirectory(Context& ctx, Reader& r, HostPathEntry* dir, int depth,
     info.create_timestamp = ct;
     info.access_timestamp = at;
     info.write_timestamp = wt;
-    auto* child = HostPathEntry::Create(ctx.device, dir, dir->host_path() / info.name, info);
+    auto* child = HostPathEntry::Create(ctx.device, dir, dir->host_path() / info.name, info, &hint);
     dir->AddChildIndex(child);
     ++ctx.inputs;
     if (type) {
@@ -349,6 +380,14 @@ bool BuildDirectory(Context& ctx, Reader& r, HostPathEntry* dir, int depth,
     }
   }
   return true;
+}
+
+[[gnu::noinline]] std::vector<const Key*> SortedKeys(const std::vector<Key>& keys) {
+  std::vector<const Key*> sorted;
+  sorted.reserve(keys.size());
+  for (const Key& key : keys) sorted.push_back(&key);
+  std::sort(sorted.begin(), sorted.end(), [](const Key* l, const Key* r) { return *l < *r; });
+  return sorted;
 }
 
 // Compares one directory of the rebuilt tree with what the SD lists now, then its subdirectories.
@@ -379,20 +418,17 @@ bool ValidateDirectory(HostPathEntry* dir, uint64_t* directories, std::string* r
     auto* child = static_cast<HostPathEntry*>(h.get());
     const bool is_dir = (child->attributes() & kFileAttributeDirectory) != 0;
     b.emplace_back(rex::path_to_utf8(child->host_path().filename()), is_dir,
-                   is_dir ? 0 : uint64_t(child->size()));
+                   is_dir ? 0 : child->disk_size());  // the SD's size, a stand-in's own (port 264)
   }
-  std::sort(a.begin(), a.end());
-  std::sort(b.begin(), b.end());
-  if (a != b) {
-    for (size_t i = 0; i < a.size(); ++i) {
-      if (a[i] != b[i]) {
-        *reason = fmt::format("{}: '{}' ({} bytes) on the SD, '{}' ({} bytes) in the index", path,
-                              std::get<0>(a[i]), std::get<2>(a[i]), std::get<0>(b[i]),
-                              std::get<2>(b[i]));
-        break;
-      }
+  // Port 1477: both lists in order by pointers (the keys, with their strings, were moved about: twice the code and more work).
+  const std::vector<const Key*> on_sd = SortedKeys(a), in_index = SortedKeys(b);
+  for (size_t i = 0; i < on_sd.size(); ++i) {
+    const Key &x = *on_sd[i], &y = *in_index[i];
+    if (x != y) {
+      *reason = fmt::format("{}: '{}' ({} bytes) on the SD, '{}' ({} bytes) in the index", path, std::get<0>(x), std::get<2>(x),
+                            std::get<0>(y), std::get<2>(y));
+      return false;
     }
-    return false;
   }
   // A non-empty directory the full scan read is always marked complete; keep that invariant.
   if (dir->children_complete() != !dir->children().empty()) {
@@ -436,9 +472,11 @@ bool HostPathDevice::LoadIndex(HostPathEntry* root, uint64_t* inputs, std::strin
   const double ms_read =
       std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
 
-  uint32_t version = 0;
+  uint32_t version = 0, flags = 0;
   uint64_t count = 0, size_body = 0, hash = 0;
   std::memcpy(&version, data.data() + 8, 4);
+  std::memcpy(&flags, data.data() + 12, 4);
+  const bool installer = (flags & kFlagInstaller) != 0;
   std::memcpy(&count, data.data() + 16, 8);
   std::memcpy(&size_body, data.data() + 24, 8);
   std::memcpy(&hash, data.data() + 32, 8);
@@ -454,7 +492,15 @@ bool HostPathDevice::LoadIndex(HostPathEntry* root, uint64_t* inputs, std::strin
 
   Reader r(data.data() + kHeader, size_t(size_body));
   std::string saved_path;
-  if (!r.String(&saved_path, 1u << 16) || saved_path != rex::path_to_utf8(host_path_)) {
+  const std::string here = rex::path_to_utf8(host_path_);
+  // the last component of a path, trailing separators left out
+  const auto last = [](std::string p) {
+    while (!p.empty() && (p.back() == '/' || p.back() == '\\')) p.pop_back();
+    const size_t at = p.find_last_of("/\\");
+    return at == std::string::npos ? p : p.substr(at + 1);
+  };
+  if (!r.String(&saved_path, 1u << 16) ||
+      (saved_path != here && !(installer && last(saved_path) == last(here)))) {
     *report = "the index is from another folder (" + saved_path + ")";
     return false;
   }
@@ -478,7 +524,8 @@ bool HostPathDevice::LoadIndex(HostPathEntry* root, uint64_t* inputs, std::strin
 
   uint64_t directories = 0;
   std::string reason;
-  if (REXCVAR_GET(vfs_validate_index)) {
+  const bool validate = REXCVAR_GET(vfs_validate_index) || installer;
+  if (validate) {
     if (!ValidateDirectory(root, &directories, &reason)) {
       return discard("the SD does not match the index: " + reason);
     }
@@ -486,10 +533,10 @@ bool HostPathDevice::LoadIndex(HostPathEntry* root, uint64_t* inputs, std::strin
   const auto t2 = std::chrono::steady_clock::now();
   *inputs = ctx.inputs;
   *report = fmt::format(
-      "index {} ({} KB): read {:.1f} ms, tree {:.1f} ms, {}",
-      rex::path_to_utf8(path), data.size() / 1024, ms_read,
+      "index {}{} ({} KB): read {:.1f} ms, tree {:.1f} ms, {}",
+      rex::path_to_utf8(path), installer ? " (made by the installer)" : "", data.size() / 1024, ms_read,
       std::chrono::duration<double, std::milli>(t1 - t0).count() - ms_read,
-      REXCVAR_GET(vfs_validate_index)
+      validate
           ? fmt::format("validated {} directories in {:.1f} ms", directories,
                         std::chrono::duration<double, std::milli>(t2 - t1).count())
           : std::string("NOT validated (vfs_validate_index=false)"));

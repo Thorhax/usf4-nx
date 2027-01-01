@@ -16,7 +16,12 @@ the first time it is called. Each pass:
   5. the accepted ones go to app/overrides.toml with their evidence (where the pointer is stored), and the real
      codegen runs again, so the next pass sees the code they exposed.
 
-  python tools/pointer_fixpoint.py [--image out/default_image.bin] [--scratch out/ptrscan] [--dry-run]
+  python tools/pointer_fixpoint.py [--image out/default_image.bin] [--scratch out/ptrscan] [--dry-run] [--module NAME]
+
+--module (port 1168, after spongebob-nx's module_discovery.py, iqbalriz, 2026-12-20): one of the game's other modules, a
+[[modules]] entry of app/renut_manifest.toml, by its XEX's file name without .xex. Its image (codegen.ps1's dump), generated
+folder and XEX are the entry's; its functions are read from the .toml files the entry includes, and the new ones go
+to the included file named overrides.toml, or overrides_<name>.toml (the entry must include one).
 
 Needs rexglue (sdk/out/<platform>/rexglue[.exe] or $REXGLUE), the game in assets/game_root, an existing generated
 tree and an image dump (REXGLUE_DUMP_IMAGE during codegen writes one).
@@ -30,17 +35,89 @@ import struct
 import subprocess
 import sys
 
+
+def gen_file(gen, suffix):
+    """renut-ultimate (2026-11-19, port 186; found by sasrt-nx's sync): the generator names its files after the project
+    (<project>_pch.h, <project>_init.cpp, <project>_recomp.N.cpp): renut_ in the base, a port's own name otherwise."""
+    for name in sorted(os.listdir(gen)):
+        m = re.fullmatch(r'(\w+)_recomp\.\d+\.cpp', name)
+        if m:
+            return os.path.join(gen, m.group(1) + '_' + suffix)
+    return os.path.join(gen, 'renut_' + suffix)
+
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 APP = os.path.join(ROOT, 'app')
 TOOLS = os.path.join(ROOT, 'tools')
-GEN = os.path.join(APP, 'generated', 'default')
-MANIFEST = os.path.join(APP, 'usf4_manifest.toml')
+GEN = os.path.join(APP, 'generated')  # katamari-nx: one flat tree
+MANIFEST = os.path.join(APP, 'renut_manifest.toml')
 OVERRIDES = os.path.join(APP, 'overrides.toml')
+FUNCS = XEX = None  # select_module's; None: the main module's (app/config/renut_funcs.toml, main_xex())
 IMAGE_BASE = 0x82000000
-CODE_LO, CODE_HI = 0x82170000, 0x82A6CD14  # set from the generated tree in main()
+CODE_LO, CODE_HI = 0x82140000, 0x828AF6A8  # set from the generated tree in main()
 
 gc = {'__name__': 'gc'}
 exec(compile(open(os.path.join(TOOLS, 'gap_classify.py')).read(), 'gc', 'exec'), gc)
+
+
+def included(path, seen):
+    """The .toml files a list of includes names, those they include too (every path from its own file's folder)."""
+    import tomllib
+    path = os.path.normpath(path)
+    if path in seen or not os.path.isfile(path):
+        return
+    seen.append(path)
+    with open(path, 'rb') as f:
+        for name in tomllib.load(f).get('includes', []):
+            included(os.path.join(os.path.dirname(path), name), seen)
+
+
+def select_module(name, manifest=None):
+    """Port 1168: sets this file's paths and the image base to those of the [[modules]] entry of that name; returns its image."""
+    global GEN, OVERRIDES, FUNCS, XEX, IMAGE_BASE
+    import tomllib
+    manifest = manifest or MANIFEST
+    app = os.path.dirname(manifest)
+    with open(manifest, 'rb') as f:
+        modules = tomllib.load(f).get('modules', [])
+    stem = {os.path.splitext(os.path.basename(m['file_path']))[0]: m for m in modules}
+    if name not in stem:
+        sys.exit(f'no module {name} in {manifest}: it has {", ".join(stem) or "none"}')
+    m = stem[name]
+    files = []
+    for path in m.get('includes', []):
+        included(os.path.join(app, path), files)
+    own = [f for f in files if os.path.basename(f) in ('overrides.toml', f'overrides_{name}.toml')]
+    if not own or own[0] == os.path.normpath(os.path.join(app, 'overrides.toml')) or \
+            not re.search(r'^\[functions\]\s*$', open(own[0]).read(), re.M):
+        sys.exit(f'the entry of {name} must include an overrides.toml of its own (or overrides_{name}.toml) with a [functions] table')
+    GEN = os.path.join(app, m['out_directory_path'])
+    XEX = os.path.join(app, m['file_path'])
+    OVERRIDES = own[0]
+    FUNCS = [f for f in files if f != OVERRIDES]
+    for path in glob.glob(os.path.join(GEN, '*_pch.h')) + glob.glob(os.path.join(GEN, '*_init.cpp')) + \
+            glob.glob(os.path.join(GEN, '*_config.h')):
+        base = re.search(r'(?:REX_IMAGE_BASE|image_base\s*=)\s*0x([0-9A-Fa-f]+)', open(path, errors='replace').read())
+        if base:
+            IMAGE_BASE = int(base.group(1), 16)
+            return os.path.join(os.path.dirname(app), 'out', f'renut_image.{name}.bin')
+    sys.exit(f'no image base in {GEN}: run tools/codegen.ps1 first')
+
+
+def main_xex():
+    """Port 2057 (brazuca-nx, xsaja, 2026-12-22): the program that the manifest's entrypoint names, with the title update (.xexp) beside it, as
+    tools/post_codegen.py's game_xex. It was app/assets/default.xex always: with a title update's code in another folder the candidates were
+    judged by the old program's words, and 37 real functions came back as "extends beyond its gap". No manifest, no such line or
+    no such file: app/assets/default.xex."""
+    import tomllib
+    try:
+        with open(MANIFEST, 'rb') as f:
+            path = os.path.normpath(os.path.join(APP, tomllib.load(f)['entrypoint']['file_path']))
+        if os.path.isfile(path):
+            return path
+    except (OSError, KeyError, TypeError, tomllib.TOMLDecodeError):
+        pass
+    return os.path.join(APP, 'assets', 'default.xex')
 
 
 def find_rexglue():
@@ -54,13 +131,17 @@ def find_rexglue():
 
 
 def code_range():
-    # The SDK writes the code range into the generated precompiled header (REX_CODE_BASE / REX_CODE_SIZE).
-    text = open(os.path.join(GEN, 'usf4_pch.h'), errors='replace').read()
-    base = re.search(r'REX_CODE_BASE\s+0x([0-9A-Fa-f]+)', text)
-    size = re.search(r'REX_CODE_SIZE\s+0x([0-9A-Fa-f]+)', text)
-    if base and size:
-        return int(base.group(1), 16), int(base.group(1), 16) + int(size.group(1), 16)
-    return 0x82170000, 0x82A6CD14  # Default.xex .text (PE section table)
+    # The generator writes the code range into the generated precompiled header (REX_CODE_BASE / REX_CODE_SIZE);
+    # older SDKs wrote it into the init file (PPCImageConfig).
+    for path in (gen_file(GEN, 'pch.h'), gen_file(GEN, 'init.cpp'), gen_file(GEN, 'config.h')):
+        if not os.path.exists(path):
+            continue
+        text = open(path, errors='replace').read()
+        base = re.search(r'(?:REX_CODE_BASE|code_base\s*=)\s*0x([0-9A-Fa-f]+)', text)
+        size = re.search(r'(?:REX_CODE_SIZE|code_size\s*=)\s*0x([0-9A-Fa-f]+)', text)
+        if base and size:
+            return int(base.group(1), 16), int(base.group(1), 16) + int(size.group(1), 16)
+    sys.exit('code range not found in the generated tree: run tools/codegen.ps1 first')
 
 
 def read_gaps(scratch):
@@ -76,27 +157,40 @@ def read_gaps(scratch):
 
 
 def built_addresses(image, lo, hi):
-    """Code addresses the code builds as constants: `lis rX,hi` followed (within 8 instructions, before rX is written
+    """Code addresses the code builds as constants: `lis rX,hi` followed (within 32 instructions, before rX is written
     again) by `addi rY,rX,lo` or `ori rY,rX,lo`. That is how a function pointer is passed as a callback or stored in
     a table at run time; no data word holds it, so the plain pointer scan misses it (SA2's sub_829427B8: built at
-    0x82942810, the 2-minute recording stopped at its first call). Yields (value, address of the addi/ori)."""
+    0x82942810, the 2-minute recording stopped at its first call). katamari-nx: the window was 8 instructions and
+    missed sub_823700C8 (lis r9 at 0x8237068C, addi r3,r9,200 nine instructions later; the console stopped on its
+    first call). Yields (value, address of the addi/ori)."""
     for off in range(lo - IMAGE_BASE, hi - IMAGE_BASE - 3, 4):
         x = struct.unpack_from('>I', image, off)[0]
         if x >> 26 != 15 or (x >> 16) & 31:  # lis rX,imm is addis rX,0,imm
             continue
         rx, upper = (x >> 21) & 31, (x & 0xFFFF) << 16
-        for k in range(1, 9):
+        for k in range(1, 33):
             y = struct.unpack_from('>I', image, off + 4 * k)[0]
             op, rt, ra, imm = y >> 26, (y >> 21) & 31, (y >> 16) & 31, y & 0xFFFF
-            if op in (14, 24) and ra == rx:  # addi / ori from rX
-                value = (upper + (imm - 0x10000 if op == 14 and imm & 0x8000 else imm)) & 0xFFFFFFFF
-                yield value, IMAGE_BASE + off + 4 * k
-                if rt == rx:
-                    break
-                continue
+            # renut-ultimate (2026-11-20, port 191, found reading S4ep1-nx's tools/built_ptr_scan.py): addi rD,rA,SIMM
+            # reads rA (bits 11-15) and writes rD (bits 6-10), but ori rA,rS,UIMM reads rS (bits 6-10) and writes rA.
+            # The check took ori's destination for its source: `lis rX; ori rY,rX,lo` with rY != rX was never yielded
+            # (and the scan stopped there, taking the ori as a write of rX), and an ori writing rX from another register
+            # was yielded as a value it does not build.
+            if op in (14, 24):  # addi / ori
+                src, dst = (ra, rt) if op == 14 else (rt, ra)
+                if src == rx:
+                    value = (upper + (imm - 0x10000 if op == 14 and imm & 0x8000 else imm)) & 0xFFFFFFFF
+                    yield value, IMAGE_BASE + off + 4 * k
+                    if dst == rx:
+                        break
+                    continue
             if op == 18 or (op == 19 and (y >> 1) & 0x3FF in (16, 528)):  # b/bl/blr/bctr: end of the sequence
                 break
-            if rt == rx and op not in (36, 37, 38, 44, 45, 47, 54, 55):  # rX written (stores only read rt)
+            # port 191: the logical immediates (ori ... andis.) and the rotates (rlwimi, rlwinm, rlwnm, rld*) write rA
+            written = ra if op in (20, 21, 23, 24, 25, 26, 27, 28, 29, 30) else rt
+            if written == rx and op not in (36, 37, 38, 44, 45, 47, 54, 55):  # rX written (stores only read rt)
+                break
+            if op in (33, 35, 37, 39, 41, 43, 45, 49, 51, 53, 55) and ra == rx:  # an update form's base register
                 break
 
 
@@ -121,23 +215,31 @@ def pointer_candidates(image, gaps, lo, hi):
 
 
 def scratch_codegen(rexglue, d, candidates):
-    ov = open(OVERRIDES).read()
-    m = re.search(r'^\[functions\]\s*$', ov, re.M)
-    body = ''.join(f'"0x{a:08X}" = {{ }}\n' for a in sorted(candidates))
-    open(os.path.join(d, 'overrides.toml'), 'w').write(ov[:m.end()] + '\n' + body + ov[m.end():])
-    game = os.path.join(ROOT, 'assets', 'game_root').replace('\\', '/')
-    man = open(MANIFEST).read()
-    # Only the entrypoint: the candidates are in default.xex, and the [[modules]] entries (the stage-data DLL) would
-    # otherwise get the same file and output paths from the substitutions below.
-    man = man.split('[[modules]]', 1)[0]
-    man = re.sub(r'^game_root = .*$', f'game_root = "{game}"', man, flags=re.M)
-    man = re.sub(r'^file_path = .*$', f'file_path = "{game}/Default.xex"', man, flags=re.M)
-    man = re.sub(r'^out_directory_path = .*$', 'out_directory_path = "gen"', man, flags=re.M)
-    man = re.sub(r'^includes = .*$', 'includes = ["overrides.toml"]', man, flags=re.M)
-    open(os.path.join(d, 'usf4_manifest.toml'), 'w').write(man)
+    # katamari-nx: the scratch tree gets every [functions] entry of the real one (config/renut_funcs.toml and
+    # overrides.toml) plus the candidates, in one overrides.toml, and a manifest of its own (the real one includes
+    # renut_config.toml, whose codegen keys do not move function boundaries).
+    entries, declared = [], set()
+    funcs = [os.path.join(APP, 'config', 'renut_funcs.toml')] if FUNCS is None else FUNCS
+    for path in funcs + [OVERRIDES]:
+        if os.path.exists(path):
+            text = open(path).read()
+            m = re.search(r'^\[functions\]\s*$', text, re.M)
+            if m:
+                entries.append(text[m.end():])
+                declared.update(int(x, 16) for x in re.findall(r'^\s*"0x([0-9A-Fa-f]{1,8})"\s*=', text[m.end():], re.M))
+    # Port 747 (N_PLUS-NX, JediSolar1, GPL-3.0; 2026-11-29): a candidate these files already declare (overrides.toml
+    # edited after the last code generation: the generated tree still shows its gap) was written twice, the scratch
+    # codegen stopped at the duplicate key and every candidate came back "no code".
+    body = ''.join(f'"0x{a:08X}" = {{ }}\n' for a in sorted(candidates) if a not in declared)
+    open(os.path.join(d, 'overrides.toml'), 'w').write('[functions]\n' + body + '\n'.join(entries))
+    path = XEX or main_xex()
+    xex = os.path.join(os.path.realpath(os.path.dirname(path)), os.path.basename(path)).replace('\\', '/')
+    man = ('[project]\nsdk_version = "0.10.0"\nname = "renut"\n\n[entrypoint]\n'
+           f'file_path = "{xex}"\nout_directory_path = "gen"\nincludes = ["overrides.toml"]\n')
+    open(os.path.join(d, 'renut_manifest.toml'), 'w').write(man)
     log = os.path.join(d, 'codegen.log')
     with open(log, 'w') as f:
-        subprocess.run([rexglue, '--force', 'codegen', 'usf4_manifest.toml'], cwd=d, stdout=f,
+        subprocess.run([rexglue, '--force', 'codegen', 'renut_manifest.toml'], cwd=d, stdout=f,
                        stderr=subprocess.STDOUT)
     return os.path.join(d, 'gen'), log
 
@@ -281,12 +383,19 @@ def insert_in_functions(block):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--image', default=os.path.join(ROOT, 'out', 'default_image.bin'))
+    # port 191: the dump tools/codegen.ps1 writes (REXGLUE_DUMP_IMAGE); default_image.bin was sa2-nx's name, which
+    # no tool here writes, so a run without --image stopped at the open.
+    ap.add_argument('--image', default=os.path.join(ROOT, 'out', 'renut_image.bin'))
     ap.add_argument('--scratch', default=os.path.join(ROOT, 'out', 'ptrscan'))
     ap.add_argument('--dry-run', action='store_true', help='one pass, report only, do not touch overrides.toml')
+    ap.add_argument('--module', help='a [[modules]] entry of the manifest, by its XEX\'s name (port 1168)')
     a = ap.parse_args()
 
     global CODE_LO, CODE_HI
+    if a.module:
+        image = select_module(a.module)
+        a.image = image if a.image == ap.get_default('image') else a.image
+        a.scratch += '_' + a.module
     rexglue = find_rexglue()
     image = open(a.image, 'rb').read()
     lo, hi = code_range()
@@ -318,12 +427,8 @@ def main():
         if a.dry_run or not accepted:
             break
         append_overrides(n, accepted, candidates, notes)
-        if os.name == 'nt':
-            cmd = ['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
-                   os.path.join(TOOLS, 'codegen.ps1'), '-Rexglue', rexglue]
-        else:
-            cmd = ['bash', os.path.join(TOOLS, 'codegen.sh')]
-        r = subprocess.run(cmd, capture_output=True, text=True, env={**os.environ, 'REXGLUE': rexglue})
+        r = subprocess.run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
+                            os.path.join(TOOLS, 'codegen.ps1'), '-Rexglue', rexglue], capture_output=True, text=True)
         if r.returncode != 0:
             sys.exit(f'codegen failed after pass {n}:\n{r.stdout[-2000:]}\n{r.stderr[-2000:]}')
 

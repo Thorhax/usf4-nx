@@ -199,6 +199,7 @@ const char *operationStr[OP_LAST + 1] =
    "shfl",
    "vote",
    "bufq",
+   "h2", // pgr4-nx patch 1
    "(invalid)"
 };
 
@@ -491,7 +492,14 @@ int ImmediateValue::print(char *buf, size_t size, DataType ty) const
    PRINT("%s", colour[TXT_IMMD]);
 
    switch (ty) {
-   case TYPE_F32: PRINT("%f", reg.data.f32); break;
+   case TYPE_F32:
+      // pgr3-nx (2026-12-03, tools/nvir_equiv.py): UAM_IR_HEX_IMM prints a float immediate's bits (f0x3800... ), not
+      // a rounded %f (1/32767 printed as 0.000031). Printing only.
+      if (getenv("UAM_IR_HEX_IMM"))
+         PRINT("f0x%08x", reg.data.u32);
+      else
+         PRINT("%f", reg.data.f32);
+      break;
    case TYPE_F64: PRINT("%f", reg.data.f64); break;
    case TYPE_U8:  PRINT("0x%02x", reg.data.u8); break;
    case TYPE_S8:  PRINT("%i", reg.data.s8); break;
@@ -733,6 +741,19 @@ void Instruction::print() const
                                           getIndirect(s, 1));
       else
          pos += getSrc(s)->print(&buf[pos], BUFSZ - pos, sType);
+      // pgr3-nx (2026-12-03, tools/nvir_equiv.py): with UAM_IR_PHI_PREDS set, each phi source is followed by the block of
+      // the incoming edge it belongs to (source j: the j-th edge of the block's incident list, as the SSA construction and
+      // the register allocator pair them). Printing only; the code is the same with or without it.
+      if (op == OP_PHI && bb) {
+         static const bool phi_preds = getenv("UAM_IR_PHI_PREDS") != NULL;
+         if (phi_preds) {
+            Graph::EdgeIterator ei = bb->cfg.incident();
+            for (int k = 0; k < s && !ei.end(); ++k)
+               ei.next();
+            if (!ei.end())
+               PRINT("<BB:%i>", BasicBlock::get(ei.getNode())->getId());
+         }
+      }
    }
    if (exit)
       PRINT("%s exit", colour[TXT_INSN]);
@@ -767,7 +788,7 @@ PrintPass::visit(Function *fn)
 
    if (!fn->outs.empty())
       PRINT_IR("out");
-   for (std::deque<ValueRef>::iterator it = fn->outs.begin();
+   for (ValueRefDeque::iterator it = fn->outs.begin();
         it != fn->outs.end();
         ++it) {
       it->get()->print(str, sizeof(str), typeOfSize(it->get()->reg.size));
@@ -776,7 +797,7 @@ PrintPass::visit(Function *fn)
 
    if (!fn->ins.empty())
       PRINT_IR("%s%sin", colour[TXT_DEFAULT], fn->outs.empty() ? "" : ", ");
-   for (std::deque<ValueDef>::iterator it = fn->ins.begin();
+   for (ValueDefDeque::iterator it = fn->ins.begin();
         it != fn->ins.end();
         ++it) {
       it->get()->print(str, sizeof(str), typeOfSize(it->get()->reg.size));

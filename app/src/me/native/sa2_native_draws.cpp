@@ -2666,7 +2666,7 @@ class DrawsVulkanImpl final : public DrawsVulkan {
   bool Initialize() {
     const auto& properties = vulkan_device_->properties();
     // sa2-nx render resolution: guest lines are drawn render-scale wide when the device has wide lines.
-    max_line_width_ = properties.wideLines ? properties.lineWidthRange[1] : 1.0f;
+    max_line_width_ = 1.0f;
     const std::pair<bool, const char*> requirements[] = {
         {properties.shaderInt64, "shaderInt64"},
         {properties.bufferDeviceAddress, "bufferDeviceAddress"},

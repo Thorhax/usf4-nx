@@ -20,6 +20,9 @@ class GM107LegalizeSSA : public NVC0LegalizeSSA
 {
 private:
    virtual bool visit(Instruction *);
+   virtual bool visit(Function *);  // pgr4-nx patch 1
+
+   void handleH2Packs(Function *);  // pgr4-nx patch 1
 
    void handlePFETCH(Instruction *);
    void handleLOAD(Instruction *);

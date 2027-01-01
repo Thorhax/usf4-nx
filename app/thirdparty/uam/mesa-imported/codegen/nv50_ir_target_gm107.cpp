@@ -24,6 +24,8 @@
 #include "codegen/nv50_ir_target_gm107.h"
 #include "codegen/nv50_ir_lowering_gm107.h"
 
+extern "C" unsigned nv50_ir_get_banjo_flags();  // banjo-nx (nv50_ir_peephole.cpp); dmc_devil-nx: flag 2097152 below
+
 namespace nv50_ir {
 
 Target *getTargetGM107(unsigned int chipset)
@@ -288,17 +290,32 @@ getDualIssueClass(const Instruction *insn)
    }
 }
 
+int
+TargetGM107::dualIssueClassOf(const Instruction *insn) const  // pgr3-nx: UAM_DUAL_ISSUE's classes (1 SMEM ... 5)
+{
+   switch (getDualIssueClass(insn)) {
+   case SMEM: return 1;
+   case GMEM: return 2;
+   case SFU: return 3;
+   case FLOW: return 4;
+   case UNCLASSIFIED: return 5;
+   default: return 0;
+   }
+}
+
 bool
 TargetGM107::canDualIssue(const Instruction *a, const Instruction *b) const
 {
-   if (!a->canCommuteDefDef(b) || !a->canCommuteDefSrc(b))
-      return false;
-
+   // Port 162 (from fnxf_xiii, its uam patch 10): the classes first (a table lookup), then the operand tests (loops
+   // over defs and sources): the same answer, without the operand work for the pairs the classes already rule out.
    DualIssueClass ac = getDualIssueClass(a);
    DualIssueClass bc = getDualIssueClass(b);
 
    // Dual issue is allowed if the first instruction is ALU, and the second is not
-   return ac == ALU && bc != ALU;
+   if (!(ac == ALU && bc != ALU))
+      return false;
+
+   return a->canCommuteDefDef(b) && a->canCommuteDefSrc(b);
 }
 
 // Return the number of stall counts needed to complete a single instruction.
@@ -307,6 +324,12 @@ TargetGM107::canDualIssue(const Instruction *a, const Instruction *b) const
 int
 TargetGM107::getLatency(const Instruction *insn) const
 {
+   // dmc_devil-nx (e3cbf45e, its #38, banjo flag 2097152): PRMT (banjo-nx's byte swaps, flag 1) with the fixed latency of
+   // the other integer operations (6) instead of the 15 stall counts of an operation the table does not know. The port's
+   // value, NOT checked against the hardware here: a PRMT slower than 6 would hand its reader a stale register. Without
+   // the flag: 15, as before.
+   if (insn->op == OP_PERMT && insn->dType != TYPE_F64 && (nv50_ir_get_banjo_flags() & 2097152u))
+      return 6;
    // TODO: better values! This should be good enough for now though.
    switch (insn->op) {
    case OP_EMIT:
@@ -347,6 +370,7 @@ TargetGM107::getLatency(const Instruction *insn) const
    case OP_VOTE:
    case OP_XOR:
    case OP_XMAD:
+   case OP_H2: // pgr4-nx patch 1: HADD2/HMUL2/HFMA2/HSET2, the fixed latency of FFMA
       if (insn->dType != TYPE_F64)
          return 6;
       break;

@@ -1,0 +1,43 @@
+# USF4-NX hot generated functions from fresh 500 Hz Switch CPU profile (Dec 30 2026, 6 reports / 180s).
+# Excludes functions already replaced by Usf4NativeMath_* (50 functions) and sub_8220FFE8 (memcpy hook).
+# Main XThread top unhooked:
+sub_82774460
+sub_824685B8
+sub_828B88B8
+sub_8277F730
+sub_823B7818
+sub_8277FAD8
+sub_821D6990
+sub_823A0128
+sub_827803C8
+sub_8277E390
+sub_824FAEC0
+sub_8275B650
+sub_821EBD80
+# sub_8217CA18  # rejected: host function std::isnan
+sub_829D8CE8
+sub_82975120
+sub_829AAC38
+sub_8292F430
+# Cross-thread hottest unhooked (game worker / physics / animation / audio):
+sub_822A0EE0
+sub_822A0F90
+sub_82778460
+sub_822BFFF0
+sub_828B72D8
+sub_82258860
+sub_828B76E0
+sub_822B2EE0
+sub_8229EC60
+sub_829CD8D0
+sub_82775A68
+sub_8229F250
+sub_82283D60
+sub_82283DF0
+sub_822B26E8
+sub_822C1C78
+sub_822D0748
+sub_822D0A10
+sub_82241D70
+sub_821C55D0
+sub_82282ED0

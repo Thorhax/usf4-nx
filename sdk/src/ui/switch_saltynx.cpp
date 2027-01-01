@@ -20,7 +20,9 @@
  * (source/Utils.hpp) and masagrator/ReverseNX-RT (Overlay/include/SaltyNX.h).
  */
 
+#include "rex/ui/present_window.h"  // port 1243
 #include "rex/ui/switch_saltynx.h"
+#include "rex/ui/switch_saltynx_rules.h"
 
 #if REX_PLATFORM_SWITCH
 
@@ -30,6 +32,13 @@
 #include <cstring>
 
 #include <cstdio>
+
+// Port 395 (Gears-NX, StevensND/Gears-NX 1.0.0): see SavedMode. This file is in the start-up target (no cvars there:
+// it runs before them), so the switch is a define: -DREX_REVERSENX_SAVED_MODE=0 builds the old behaviour (the system
+// decides at every start until the player picks a mode). A player who saved no mode in ReverseNX-RT gets that anyway.
+#ifndef REX_REVERSENX_SAVED_MODE
+#define REX_REVERSENX_SAVED_MODE 1
+#endif
 
 /*
  * This object is compiled separately (rexglue_switch_startup) and has no fmt, so no cvars and no
@@ -117,11 +126,13 @@ std::atomic<BlockFps*> g_fps{nullptr};
 uint64_t g_tick_previous = 0;   // ring thread only
 unsigned g_tick_pos = 0;      // same
 uint64_t g_frames = 0;    // same
+PresentWindow g_window;   // port 1243: Beat writes, Slide reads
 std::atomic<BlockReverseNx*> g_reverse{nullptr};
 std::atomic<bool> g_reverse_in_base{false};
 std::atomic<bool> g_reverse_active{false};
-/* Turned on by the game (cvar sa2_switch_saltynx). On by default. */
+/* Turned on by the game (cvar masseffect_switch_saltynx). On by default. */
 std::atomic<int> g_enabled{1};
+std::atomic<bool> g_sliding{true};  // port 1243: switch_overlay_sliding_fps
 /*
  * Connection attempts left. The sysmodule may take longer than us to start, so if it is not there at
  * first, it is retried once per second during the first minute.
@@ -191,6 +202,87 @@ void* SearchMarkIn(uint8_t* base, size_t bytes, uint32_t mark) {
 void* SearchMark(uint32_t mark) { return SearchMarkIn(g_base, g_bytes, mark); }
 
 /*
+ * Port 159 (from fnxf_xiii, its note of 2026-10-24): the page cleaned before use. SaltySD's allocation counter only
+ * goes back to zero when it injects into a game, and it never injects into us, so the page keeps what earlier boots
+ * (ours or another title's) left there: blocks with an old magic further on, which the overlay's 4-byte scan can find
+ * before ours, and old fields in a block we take over (fps_blocked, fps_mode, buffers, force_suspension, a Reverse-NX
+ * mode chosen last time).
+ *
+ * - From the offset SaltySD hands out to the end of the page: nothing there is allocated (the counter is past
+ *   everything that is), so it is all zeroed before our blocks are written there.
+ * - A block of ours found by its magic (an earlier boot's, reused so the page does not run out): zeroed whole and set
+ *   up again, once per boot for each block.
+ * Always on: it only touches SaltySD's page, past what SaltySD has handed out, and our own blocks.
+ */
+const BlockFps* g_cleaned_fps = nullptr;
+const BlockReverseNx* g_cleaned_reverse = nullptr;
+
+void ClearFrom(uint64_t offset) {
+  if (!g_base || offset >= g_bytes) {
+    return;
+  }
+  std::memset(g_base + offset, 0, g_bytes - size_t(offset));
+  WarningNum("[saltynx] shared memory zeroed from SaltySD's offset", (long long)offset);
+}
+
+BlockFps* AdoptFps(BlockFps* block) {
+  if (block && block != g_cleaned_fps) {
+    std::memset(block, 0, sizeof(*block));
+    block->magic = kMagicFps;
+    g_cleaned_fps = block;
+  }
+  return block;
+}
+
+/*
+ * Port 395 (Gears-NX, 2026-11-27): the mode saved with "Save current settings" in the ReverseNX-RT overlay: -1 none
+ * (the system decides), 0 handheld, 1 docked. The overlay only writes that file; reading it at boot is the job of the
+ * plugin SaltyNX injects into the game, which is never injected into us: without this every boot started at "the
+ * system decides", so the game came up docked in the dock even with "Fake Handheld" saved.
+ * File (ReverseNX-RT Overlay/source/main.cpp, writeSave): sdmc:/SaltySD/plugins/ReverseNX-RT/<program ID %016lX>.dat,
+ * 8 bytes: "NXRT", version (2), isDocked, handheld resolution, docked resolution. No file (or anything else): the
+ * system decides, as before. Read once a boot.
+ */
+constexpr int kSavedUnread = -2;
+std::atomic<int> g_saved_mode{kSavedUnread};
+
+int SavedMode() {
+  int mode = g_saved_mode.load(std::memory_order_acquire);
+  if (mode != kSavedUnread) {
+    return mode;
+  }
+  mode = -1;
+  u64 title = 0;
+  if (REX_REVERSENX_SAVED_MODE && R_SUCCEEDED(svcGetInfo(&title, InfoType_ProgramId, CUR_PROCESS_HANDLE, 0))) {
+    char path[64];
+    std::snprintf(path, sizeof(path), "sdmc:/SaltySD/plugins/ReverseNX-RT/%016llX.dat", (unsigned long long)title);
+    if (FILE* file = std::fopen(path, "rb")) {
+      uint8_t data[8] = {};
+      const size_t read = std::fread(data, 1, sizeof(data), file);
+      std::fclose(file);
+      if (read >= 6 && std::memcmp(data, "NXRT", 4) == 0 && data[4] >= 1 && data[5] <= 1) {
+        mode = data[5] ? 1 : 0;
+        std::fprintf(stderr, "[saltynx] Reverse-NX saved mode: %s (%s)\n", mode ? "docked" : "handheld", path);
+      }
+    }
+  }
+  g_saved_mode.store(mode, std::memory_order_release);
+  return mode;
+}
+
+BlockReverseNx* AdoptReverse(BlockReverseNx* reverse) {
+  if (reverse && reverse != g_cleaned_reverse) {
+    std::memset(reverse, 0, sizeof(*reverse));
+    reverse->magic = kMagicReverseNx;
+    const int saved = SavedMode();  // port 395: the overlay's saved mode, if any
+    reverse->by_default = saved < 0;  // the system decides until the player says otherwise
+    reverse->in_base = saved > 0;
+    g_cleaned_reverse = reverse;
+  }
+  return reverse;
+}
+
+/*
  * The block is only valid while it keeps its magic. The SaltySD page is shared by several clients
  * and its allocation is not reset when we start, so a good pointer can go bad. Checking it is a
  * 4-byte read, and it is done on every use.
@@ -203,6 +295,18 @@ bool ValidBlock(const BlockFps* block) { return block != nullptr && block->magic
  * row until the corresponding field has something, so seeding it as soon as the block exists is
  * what makes the data appear without restarting the game.
  */
+// Port 633 (nier-nx 08bd4c53, from its main 131b5fdd, 2026-12-08): the overlay averages ticks[], and one empty entry (0)
+// made it show "inf" (a fresh block, or a beat before ten presents). Every empty entry gets the value at hand: the
+// measured rate's (1 FPS before one is measured) when the block is seeded, the last frame's at each beat; a zero interval
+// counts as one tick.
+void FillEmptyTicks(BlockFps* block, uint32_t value) {
+  for (unsigned i = 0; i < 10; ++i) {
+    if (block->ticks[i] == 0) {
+      block->ticks[i] = value;
+    }
+  }
+}
+
 void SeedBlock(BlockFps* block) {
   block->plugin_active = true;  // the overlay sets it to false to check that we are still alive
   block->api = kApiVulkan;
@@ -219,14 +323,9 @@ void SeedBlock(BlockFps* block) {
   // The overlay computes its average from ticks[], not from fps_average: with the array at zero it shows
   // "inf". A freshly created block has it at zero, so if a rate has already been measured it is
   // filled in by hand. Beat corrects it with real times as soon as there are two presents.
-  if (g_last_fps != 0 && block->ticks[0] == 0) {
-    // By index, not by reference: the block is packed and ticks[] sits at an odd offset; taking the
-    // address of an element would give an unaligned pointer (-Waddress-of-packed-member).
-    const uint32_t per_frame = uint32_t(armGetSystemTickFreq() / g_last_fps);
-    for (unsigned i = 0; i < 10; ++i) {
-      block->ticks[i] = per_frame;
-    }
-  }
+  // Port 633: every empty entry (by index, not by reference: the block is packed and ticks[] sits at an odd offset), 1
+  // FPS until a rate is measured.
+  FillEmptyTicks(block, uint32_t(armGetSystemTickFreq() / (g_last_fps ? g_last_fps : 1)));
 }
 
 /*
@@ -255,14 +354,14 @@ void WarnPublished(const BlockFps* block) {
  * second while the block is missing. Returns true if there is an FPS block.
  */
 bool Hook() {
-  auto* block = static_cast<BlockFps*>(SearchMark(kMagicFps));
+  auto* block = AdoptFps(static_cast<BlockFps*>(SearchMark(kMagicFps)));
   if (block) {
     g_fps.store(block, std::memory_order_release);
     SeedBlock(block);
     WarnPublished(block);
   }
   if (!g_reverse.load(std::memory_order_acquire)) {
-    if (auto* reverse = static_cast<BlockReverseNx*>(SearchMark(kMagicReverseNx))) {
+    if (auto* reverse = AdoptReverse(static_cast<BlockReverseNx*>(SearchMark(kMagicReverseNx)))) {
       g_reverse.store(reverse, std::memory_order_release);
     }
   }
@@ -284,7 +383,10 @@ bool SearchSharedOwnMemory() {
     if (info.size == 0) {
       return false;
     }
-    if (info.type == MemType_SharedMem && (info.perm & Perm_R) != 0 && info.size >= kSharedSize) {
+    // mk9-nx (2026-11-08; port 56): readable AND writable. The block found here is written every second; a region
+    // mapped read-only that held the magic ended the game ("FPS block already present: writing over it", then a data
+    // abort in Update on the profiler thread).
+    if (info.type == MemType_SharedMem && (info.perm & Perm_Rw) == Perm_Rw && info.size >= kSharedSize) {
       auto* base = reinterpret_cast<uint8_t*>(uintptr_t(info.addr));
       const size_t bytes = size_t(info.size) < 0x10000 ? size_t(info.size) : 0x10000;
       if (SearchMarkIn(base, bytes, kMagicFps) || SearchMarkIn(base, bytes, kMagicReverseNx)) {
@@ -573,10 +675,12 @@ void Start() {
         ready = true;
         name = candidate;
         if (!SearchMark(kMagicFps)) {
-          reserved = R_SUCCEEDED(ReserveMemory(&service, sizeof(BlockFps), &displacement));
+          reserved = R_SUCCEEDED(ReserveMemory(&service, sizeof(BlockFps), &displacement)) &&
+                     displacement + sizeof(BlockFps) <= g_bytes;  // port 159: inside the page
         }
         if (!SearchMark(kMagicReverseNx)) {
-          reserved_nx = R_SUCCEEDED(ReserveMemory(&service, sizeof(BlockReverseNx), &nx_displacement));
+          reserved_nx = R_SUCCEEDED(ReserveMemory(&service, sizeof(BlockReverseNx), &nx_displacement)) &&
+                        nx_displacement + sizeof(BlockReverseNx) <= g_bytes;
         }
       }
 
@@ -597,6 +701,12 @@ void Start() {
   if (return_value.active) {  // room again: bring "sm:" back without waiting for the end
     smInitialize();
     return_value.active = false;
+  }
+
+  // Port 159 (fnxf_xiii): what SaltySD handed out, and everything after it, zeroed before the blocks go there.
+  if (reserved || reserved_nx) {
+    ClearFrom(reserved && reserved_nx ? (displacement < nx_displacement ? displacement : nx_displacement)
+                                      : (reserved ? displacement : nx_displacement));
   }
 
   if (name && !g_warned_connection) {
@@ -630,7 +740,7 @@ void Start() {
 
   // The FPS block: if SaltyNX already left one in this process it is overwritten (its fields would be
   // 0, since it has nothing to hook); otherwise the slot allocated through IPC is used.
-  auto* existing = static_cast<BlockFps*>(SearchMark(kMagicFps));
+  auto* existing = AdoptFps(static_cast<BlockFps*>(SearchMark(kMagicFps)));
   if (existing) {
     g_fps.store(existing, std::memory_order_release);
     if (!g_warned_block) {
@@ -638,9 +748,7 @@ void Start() {
       Warning("[saltynx] FPS block already present: writing over it");
     }
   } else if (reserved) {
-    auto* block = reinterpret_cast<BlockFps*>(g_base + displacement);
-    std::memset(block, 0, sizeof(*block));
-    block->magic = kMagicFps;
+    auto* block = AdoptFps(reinterpret_cast<BlockFps*>(g_base + displacement));
     g_fps.store(block, std::memory_order_release);
     WarningNum("[saltynx] FPS block created at offset", (long long)displacement);
   } else if (!g_warned_no_site) {
@@ -666,12 +774,9 @@ void Start() {
    * for the "NXRT" magic), but it does require `pluginActive` to show the controls, and that means
    * "the game has asked for the mode": it is set in BaseMode.
    */
-  auto* reverse = static_cast<BlockReverseNx*>(SearchMark(kMagicReverseNx));
+  auto* reverse = AdoptReverse(static_cast<BlockReverseNx*>(SearchMark(kMagicReverseNx)));
   if (!reverse && reserved_nx) {
-    reverse = reinterpret_cast<BlockReverseNx*>(g_base + nx_displacement);
-    std::memset(reverse, 0, sizeof(*reverse));
-    reverse->magic = kMagicReverseNx;
-    reverse->by_default = true;  // the system decides until the player says otherwise
+    reverse = AdoptReverse(reinterpret_cast<BlockReverseNx*>(g_base + nx_displacement));
     WarningNum("[saltynx] Reverse-NX block created at offset", (long long)nx_displacement);
   } else if (!g_warned_reverse) {
     g_warned_reverse = true;  // once, since this is retried every second
@@ -683,7 +788,83 @@ void Start() {
   }
 }
 
+/*
+ * Port 831 (pes13-nx, 2026-12-10, GPL-3.0; it found the fatal in `hid` when swkbd opened with the session cap raised and
+ * the overlay blocks mapped): `switch_saltynx = false` in the player's settings file turns all of this off, including
+ * raising the process session cap. This runs from the profiler thread before the cvars are loaded, so the line is read
+ * straight from the TOML next to the NRO (first call only). REX_SWITCH_CONFIG_NAME is the player's file of the build;
+ * renut.toml (the test builds' full one) is read too. A file that is missing, unreadable or too long to hold the key
+ * leaves the switch on, as before.
+ */
+#ifndef REX_SWITCH_CONFIG_NAME
+#define REX_SWITCH_CONFIG_NAME "katamari.toml"
+#endif
+extern "C" char** __system_argv;
+extern "C" int __system_argc;
+
+static bool ConfigTurnsItOff(const char* name) {
+  char path[768];
+  const size_t name_len = std::strlen(name);
+  if (name_len + 1 > sizeof(path)) {
+    return false;
+  }
+  std::memcpy(path, name, name_len + 1);
+  if (__system_argc > 0 && __system_argv && __system_argv[0]) {
+    const char* slash = std::strrchr(__system_argv[0], '/');
+    if (slash) {
+      const size_t dir = size_t(slash - __system_argv[0]) + 1;
+      if (dir + name_len + 1 <= sizeof(path)) {
+        std::memcpy(path, __system_argv[0], dir);
+        std::memcpy(path + dir, name, name_len + 1);
+      }
+    }
+  }
+  FILE* f = std::fopen(path, "rb");
+  if (!f) {
+    return false;
+  }
+  static char text[16384];
+  const size_t n = std::fread(text, 1, sizeof(text) - 1, f);
+  std::fclose(f);
+  text[n] = 0;
+  if (!KeyIsFalse(text, "switch_saltynx")) {
+    return false;
+  }
+  std::fprintf(stderr, "[saltynx] off: switch_saltynx = false in %s (session cap left alone)\n", path);
+  return true;
+}
+
+static void CheckConfigOnce() {
+  static bool checked = false;  // profiler thread only
+  if (checked) {
+    return;
+  }
+  checked = true;
+  if (ConfigTurnsItOff(REX_SWITCH_CONFIG_NAME) || ConfigTurnsItOff("renut.toml")) {
+    g_enabled.store(0, std::memory_order_relaxed);
+  }
+}
+
+// Port 1243 (nfsmw-nx): between Update's seconds, the presents of the last second as soon as their number changes, in the FPS row and in
+// the ten ticks alike (the overlay's second row is frequency / their average), so both rows say the same. The perf thread only, as
+// Update; it never attaches or drops the block. Off: port 633's ticks, one a present.
+void Slide(uint64_t now) {
+  if (!g_sliding.load(std::memory_order_relaxed)) return;
+  BlockFps* block = g_fps.load(std::memory_order_acquire);
+  if (!block || !g_enabled.load(std::memory_order_relaxed) || !ValidBlock(block)) return;
+  const uint64_t freq = armGetSystemTickFreq();
+  const uint32_t fps = g_window.LastSecond(now, freq);
+  if (fps == g_last_fps && block->fps == fps) return;
+  g_last_fps = uint8_t(fps);
+  block->fps = uint8_t(fps);
+  const uint32_t each = uint32_t(freq / (fps ? fps : 1));  // never 0 (port 633)
+  for (unsigned i = 0; i < 10; ++i) block->ticks[i] = each;
+}
+
+void SetSliding(bool on) { g_sliding.store(on, std::memory_order_relaxed); }
+
 void Update(double fps_second, double fps_average, uint32_t width, uint32_t height, uint64_t frames) {
+  CheckConfigOnce();
   // Remembered before publishing. If the block appears later (overlay opened afterwards, or SaltyNX
   // slow to hand out the memory), it is seeded with these values the moment it exists.
   const double cap = fps_second < 0.0 ? 0.0 : (fps_second > 255.0 ? 255.0 : fps_second);
@@ -765,9 +946,12 @@ void Beat(uint32_t width, uint32_t height) {
   }
 
   const uint64_t now = armGetSystemTick();
+  g_window.Add(now);  // port 1243
   if (g_tick_previous != 0) {
     const uint64_t jump = now - g_tick_previous;
-    block->ticks[g_tick_pos] = uint32_t(jump > 0xFFFFFFFFull ? 0xFFFFFFFFull : jump);
+    const uint32_t ticks = uint32_t(jump > 0xFFFFFFFFull ? 0xFFFFFFFFull : (jump ? jump : 1));  // port 633: never 0
+    if (!g_sliding.load(std::memory_order_relaxed)) block->ticks[g_tick_pos] = ticks;  // (port 1243: Slide writes them)
+    FillEmptyTicks(block, ticks);
     g_tick_pos = (g_tick_pos + 1) % 10;
     ++g_frames;
     block->frame_number = g_frames;
@@ -789,7 +973,9 @@ void Enable(bool enabled) { g_enabled.store(enabled ? 1 : 0, std::memory_order_r
 bool BaseMode(bool real) {
   BlockReverseNx* reverse = g_reverse.load(std::memory_order_acquire);
   if (!reverse) {
-    return real;
+    // Port 395: the block may not be there yet when the window opens; the saved mode already applies.
+    const int saved = SavedMode();
+    return saved < 0 ? real : saved > 0;
   }
   // In Reverse-NX, `pluginActive` means "the game has asked for the mode"; without it its overlay says
   // "Game didn't check any mode!" and does not show the controls.

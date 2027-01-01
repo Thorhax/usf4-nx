@@ -1153,6 +1153,10 @@ enum ir_intrinsic_id {
    ir_intrinsic_shared_atomic_max = MAKE_INTRINSIC_FOR_TYPE(atomic_max, shared),
    ir_intrinsic_shared_atomic_exchange = MAKE_INTRINSIC_FOR_TYPE(atomic_exchange, shared),
    ir_intrinsic_shared_atomic_comp_swap = MAKE_INTRINSIC_FOR_TYPE(atomic_comp_swap, shared),
+
+   /* pgr4-nx patch 1 (packed half precision): dk_h2op(ctl, a, b, c), one Maxwell HADD2 / HMUL2 / HFMA2 / HSET2 on
+    * two halves packed in a uint; TGSI_OPCODE_H2OP, nv50_ir's OP_H2. */
+   ir_intrinsic_dk_h2op,
 };
 
 /*@{*/

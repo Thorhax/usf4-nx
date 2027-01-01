@@ -58,6 +58,10 @@ class XmaDecoder {
 
  private:
   void WorkerThreadMain();
+  // Port 1474: WriteRegister's commands. `word`: the register's place among its ten, `value`: its contexts, a bit each.
+  void Kick(uint32_t word, uint32_t value);
+  uint32_t DecodeKicked(uint32_t word, uint32_t value, int32_t worker_mode);
+  void Lock(uint32_t word, uint32_t value);
 
   static uint32_t MMIOReadRegisterThunk(void* ppc_context, XmaDecoder* as, uint32_t addr) {
     return as->ReadRegister(addr);

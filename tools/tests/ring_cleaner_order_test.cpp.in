@@ -1,0 +1,196 @@
+// ring_cleaner_order_test.py puts the RingCleaner class of backend/video.cpp at the placeholder below and builds this.
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <cstdint>
+#include <cstdio>
+#include <deque>
+#include <functional>
+#include <mutex>
+#include <random>
+#include <set>
+#include <thread>
+#include <vector>
+
+#include "renut_engine/gpu/backend/job_ring.h"
+#include "renut_engine/gpu/backend/latched_switch.h"
+using renut::gpu::JobRing;
+using renut::gpu::LatchedSwitch;
+
+namespace plume {
+struct RenderRange { uint64_t begin, end; RenderRange(uint64_t b, uint64_t e) : begin(b), end(e) {} };
+}
+constexpr int kJobs = 4000;
+std::atomic<int> g_written[kJobs], g_cleaned[kJobs];
+std::atomic<int> g_bad_order{0}, g_bad_wait{0}, g_bad_work_wait{0}, g_not_woken{0};
+void Spin() {
+  thread_local std::minstd_rand r(std::random_device{}());
+  const int n = int(r() % 40);
+  if (n == 0)
+    std::this_thread::sleep_for(std::chrono::microseconds(200));
+  else
+    {
+    static std::atomic<int> sink;
+    for (int i = 0; i < n * 20; ++i)
+      sink.fetch_add(1, std::memory_order_relaxed);
+  }
+}
+// A range [i, i + 1): cleaned only after the work that writes it.
+struct Buffer {
+  void unmap(int, const plume::RenderRange *r) {
+    for (uint64_t i = r->begin; i < r->end; ++i) {
+      if (!g_written[i].load())
+        ++g_bad_order;
+      Spin();
+      ++g_cleaned[i];
+    }
+  }
+  void *map(int, const void *) { return nullptr; }
+};
+struct UploadRing { struct Range { Buffer *buffer = nullptr; uint64_t begin = 0, end = 0; }; };
+static bool g_take_over = true;
+#define REXCVAR_GET(x) g_take_over
+namespace render_thread {
+struct WaitScope { explicit WaitScope(const char* = nullptr) {} ~WaitScope() {} };
+std::atomic<uint64_t> g_done{0};
+std::atomic<int> g_backwards{0};
+void DeferredReadsDone(uint64_t n) {  // (two threads may tell in either order: the receiver keeps the largest)
+  uint64_t was = g_done.load();
+  while (was < n && !g_done.compare_exchange_weak(was, n)) {}
+}
+}
+namespace banjo::renut_gpu {
+std::atomic<int> g_ab_off{0};
+std::atomic<int> g_here{0};
+void CountKickSubmit(int what) { g_here += what == 3; }
+void OnBackgroundThreadStart(const char *) {}
+void StartLongLivedThread(void (*f)(), size_t) { std::thread(f).detach(); }
+}
+namespace renut::gpu::host_batch {
+enum { kCleanerPriority };
+int BackgroundPriority() { return 0; }
+int CleanerPriority() { return 0; }
+bool On(int) { return false; }
+void SetThisThreadPriority(int) {}
+}
+bool UploadCleanEvictOn() { return false; }
+
+@CLASS@
+
+int main(int argc, char **) {
+  g_take_over = argc < 2;
+  RingCleaner &c = RingCleaner::Instance();
+  static Buffer buffer;
+  std::mutex m;
+  std::condition_variable cv;
+  std::deque<std::pair<uint64_t, int>> tickets;  // (ticket, jobs queued so far): the second waiting thread's
+  bool end = false;
+  const auto check = [](int upto) {
+    for (int i = 0; i < upto; ++i)
+      if (!g_cleaned[i].load()) {
+        ++g_bad_wait;
+        break;
+      }
+  };
+  std::thread stage([&] {
+    for (;;) {
+      std::pair<uint64_t, int> t;
+      {
+        std::unique_lock lock(m);
+        cv.wait(lock, [&] { return end || !tickets.empty(); });
+        if (tickets.empty())
+          return;
+        t = tickets.front();
+        tickets.pop_front();
+      }
+      c.Wait(t.first);
+      check(t.second);
+    }
+  });
+  std::minstd_rand r(12345);
+  bool kick = false;
+  int sleeps = 0;
+  for (int i = 0; i < kJobs; ++i) {
+    // tabletennis-nx (tt_kick_one_wake): a kick around the work, the hand-off, both or neither
+    if (!kick && r() % 2) {
+      c.KickBegins();
+      kick = true;
+    }
+    if (!kick && r() % 8 == 0)
+      std::this_thread::sleep_for(std::chrono::microseconds(300));  // (the thread goes to sleep)
+    const uint64_t seq = c.EnqueueWork([i] { Spin(); g_written[i].store(1); });
+    if (seq != uint64_t(i) + 1)
+      ++g_bad_order;
+    if (kick && r() % 2) {
+      c.KickEnds();
+      kick = false;
+      if (r() % 16 == 0 && sleeps < 200) {  // nothing more is handed over: the thread must have been woken for it
+        ++sleeps;
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (!g_written[i].load() && std::chrono::steady_clock::now() < until)
+          std::this_thread::yield();
+        if (!g_written[i].load()) {
+          ++g_not_woken;
+          break;
+        }
+      }
+    }
+    if (r() % 8 == 0) {
+      c.WaitWork();
+      for (int k = 0; k <= i; ++k)
+        if (!g_written[k].load()) { ++g_bad_work_wait; break; }
+    }
+    if (r() % 16 == 0) {  // no range after it: the ticket still stands for the work, and for the ranges before (port 1657)
+      const uint64_t none = r() % 2 ? c.Enqueue({}) : c.HandOver({});
+      c.Wait(none);
+      for (int k = 0; k <= i; ++k)
+        if (!g_written[k].load()) { ++g_bad_work_wait; break; }
+      check(i);
+    }
+    if (r() % 4 == 0)
+      c.WaitWork();  // (so that the hand-off below finds nothing under way now and then)
+    if (r() % 4 == 0)
+      c.Wait(UINT64_MAX);
+    const std::vector<UploadRing::Range> range{UploadRing::Range{&buffer, uint64_t(i), uint64_t(i) + 1}};
+    const uint64_t ticket = r() % 4 ? c.HandOver(range) : c.Enqueue(range);
+    if (r() % 8 == 0) {  // the work done, the range perhaps not, and nothing more behind it
+      c.WaitWork();
+      c.Wait(r() % 2 ? c.Enqueue({}) : c.HandOver({}));
+      check(i + 1);
+    }
+    if (r() % 3 == 0) {
+      std::lock_guard lock(m);
+      tickets.push_back({ticket, i + 1});
+      cv.notify_one();
+    }
+    if (r() % 5 == 0) {
+      c.Wait(r() % 2 ? ticket : UINT64_MAX);
+      check(i + 1);
+    }
+  }
+  if (kick)
+    c.KickEnds();
+  c.Wait(UINT64_MAX);
+  if (!g_not_woken.load())
+    check(kJobs);
+  {
+    std::lock_guard lock(m);
+    end = true;
+    cv.notify_one();
+  }
+  stage.join();
+  if (g_not_woken.load()) {
+    std::printf("FAIL: the thread was not woken for a kick's work\n");
+    std::fflush(stdout);
+    std::_Exit(1);
+  }
+  for (int i = 0; i < 200 && render_thread::g_done.load() != kJobs; ++i)  // (told after the lock is let go)
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  const bool told = render_thread::g_done.load() == kJobs;
+  std::printf("%s: cleaned before written %d, gone on before cleaned %d, gone on before written %d, last work told %s; %d ranges at their hand-off\n",
+              g_bad_order || g_bad_wait || g_bad_work_wait || !told ? "FAIL" : "PASS", g_bad_order.load(),
+              g_bad_wait.load(), g_bad_work_wait.load(), told ? "yes" : "no", banjo::renut_gpu::g_here.load());
+  std::fflush(stdout);
+  std::_Exit(g_bad_order || g_bad_wait || g_bad_work_wait || !told);
+}

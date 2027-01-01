@@ -9,6 +9,10 @@
  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
  */
 
+#include <algorithm>  // port 630: std::min
+#include <rex/cvar.h>
+#include <rex/latched_switch.h>  // port 1178
+#include <rex/filesystem/read_filter.h>  // port 630
 #include <rex/filesystem/vfs.h>
 #include <rex/logging.h>
 #include <rex/math.h>
@@ -20,6 +24,17 @@
 #include <rex/thread/mutex.h>
 
 #include <span>
+
+// renut-ultimate (2026-11-16, port 143; tw2de_nx's, from nx-mod/rexglue-sdk-nx; off by default).
+REXCVAR_DEFINE_BOOL(kernel_scatter_read_offset_zero, false, "Kernel",
+                    "tw2de_nx (exact): NtReadFileScatter at byte offset 0 reads from offset 0: only -1 and -2 mean the "
+                    "file's own position. false: offset 0 read from wherever the file's position was, as before");
+
+// deadpool-nx (v1.0.1, 25a2e309).
+REXCVAR_DEFINE_BOOL(deadpool_xfile_read_position, true, "Kernel",
+                    "deadpool-nx: after a read the file's position is the read's offset plus the bytes read, also for "
+                    "a read at offset 0. false: a read at offset 0 added to the old position, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 namespace rex::system {
 
@@ -164,16 +179,33 @@ X_STATUS XFile::ReadInternal(uint32_t buffer_guest_address, uint32_t buffer_leng
                   buffer_length),
               size_t(byte_offset), &bytes_read);
           if (XSUCCEEDED(result)) {
+            // Port 630 (nier-nx, rex/filesystem/read_filter.h): the app's filter sees the bytes read, before the watches.
+            if (const auto filter = rex::filesystem::GetReadFilter(); filter && bytes_read && file_->entry()) {
+              filter(*file_->entry(), byte_offset,
+                     std::span<uint8_t>(buffer_physical_heap
+                                            ? memory()->TranslatePhysical(
+                                                  buffer_physical_heap->GetPhysicalAddress(buffer_guest_address))
+                                            : memory()->TranslateVirtual(buffer_guest_address),
+                                        std::min<size_t>(bytes_read, buffer_length)));
+            }
             if (buffer_physical_heap) {
               buffer_physical_heap->TriggerCallbacks(
                   rex::thread::global_critical_region::AcquireDirect(), buffer_guest_address,
                   buffer_length, true, true);
             }
 
-            if (byte_offset) {
-              position_ = byte_offset;
+            static std::atomic<int8_t> read_position_slot{0};  // port 1178
+            const bool read_position =
+                ::rex::LatchedFlag(read_position_slot, [] { return bool(REXCVAR_GET(deadpool_xfile_read_position)); });
+            if (read_position) {
+              // byte_offset is already the position when the game passed -1 (above).
+              position_ = byte_offset + bytes_read;
+            } else {
+              if (byte_offset) {
+                position_ = byte_offset;
+              }
+              position_ += bytes_read;
             }
-            position_ += bytes_read;
           }
         }
       }
@@ -196,6 +228,17 @@ X_STATUS XFile::ReadInternal(uint32_t buffer_guest_address, uint32_t buffer_leng
   }
 
   return result;
+}
+
+// Port 898: see xfile.h. Read's own notify ran before NtReadFile wrote the status block, so a thread waiting on the file
+// or a completion port could wake to a status block not yet written.
+void XFile::CompleteIo(uint32_t apc_context, uint32_t num_bytes, X_STATUS status) {
+  XIOCompletion::IONotification notify;
+  notify.apc_context = apc_context;
+  notify.num_bytes = num_bytes;
+  notify.status = status;
+  NotifyIOCompletionPorts(notify);
+  async_event_->Set();
 }
 
 X_STATUS XFile::ReadScatter(uint32_t segments_guest_address, uint32_t length, uint64_t byte_offset,
@@ -223,11 +266,18 @@ X_STATUS XFile::ReadScatter(uint32_t segments_guest_address, uint32_t length, ui
     }
 
     uint32_t bytes_read = 0;
+    // Port 143 (tw2de_nx, kernel_scatter_read_offset_zero): -1 and -2 mean the file's own position; any other value,
+    // 0 included, is an offset. `byte_offset ? ... : -1` read a scatter request at offset 0 from the position.
+    static std::atomic<int8_t> offset_zero_slot{0};  // port 1178
+    const bool offset_zero =
+        ::rex::LatchedFlag(offset_zero_slot, [] { return bool(REXCVAR_GET(kernel_scatter_read_offset_zero)); });
+    const bool own_position = byte_offset == uint64_t(-1) || byte_offset == uint64_t(-2);
     result = ReadInternal(
         read_buffer, read_length,
-        byte_offset
-            ? ((byte_offset != -1 && byte_offset != -2) ? byte_offset + read_total : byte_offset)
-            : -1,
+        offset_zero ? (own_position ? byte_offset : byte_offset + read_total)
+                    : (byte_offset ? ((byte_offset != -1 && byte_offset != -2) ? byte_offset + read_total
+                                                                               : byte_offset)
+                                   : -1),
         &bytes_read, apc_context, false);
 
     if (result != X_STATUS_SUCCESS) {
@@ -290,9 +340,9 @@ X_STATUS XFile::SetLength(size_t length) {
   return file_->SetLength(length);
 }
 
-X_STATUS XFile::Rename(const std::filesystem::path& file_path) {
+X_STATUS XFile::Rename(const std::filesystem::path& file_path, bool replace_existing) {
   std::lock_guard<std::mutex> lock(file_lock_);
-  return file_->Rename(file_path);
+  return file_->Rename(file_path, replace_existing);
 }
 
 void XFile::RegisterIOCompletionPort(uint32_t key, object_ref<XIOCompletion> port) {

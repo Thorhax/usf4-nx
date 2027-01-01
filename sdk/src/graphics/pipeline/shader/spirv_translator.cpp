@@ -499,10 +499,12 @@ void SpirvShaderTranslator::StartTranslation() {
     var_main_vfetch_address_ =
         builder_->createVariable(spv::NoPrecision, spv::StorageClassFunction, type_int_,
                                  "xe_var_vfetch_address", const_int_0_);
-    var_main_tfetch_lod_ =
     var_main_vfetch_bound_ =
         builder_->createVariable(spv::NoPrecision, spv::StorageClassFunction, type_int_,
                                  "xe_var_vfetch_bound", const_int_0_);
+    // Port 634 (nier-nx 839bae8f): the texture LOD's own float variable. The assignment had joined the vertex fetch
+    // bound's line, so the LOD was that integer variable and the float one was made and dropped.
+    var_main_tfetch_lod_ =
         builder_->createVariable(spv::NoPrecision, spv::StorageClassFunction, type_float_,
                                  "xe_var_tfetch_lod", const_float_0_);
     var_main_tfetch_gradients_h_ =

@@ -12,12 +12,13 @@
 #include <rex/filesystem/devices/host_path_device.h>
 #include <rex/filesystem/devices/host_path_entry.h>
 #include <rex/filesystem/devices/host_path_file.h>
+#include <rex/filesystem/block_read_cache.h>  // port 1017 (tested)
+#include <rex/filesystem/cache_id_rule.h>  // port 533 (tested)
 #include "startup_trace.h"
 
 #include <algorithm>
 #include <atomic>
 #include <cstring>
-#include <map>
 #include <memory>
 #include <mutex>
 #include <new>
@@ -29,6 +30,11 @@
 #include <rex/logging.h>
 #include <rex/platform.h>
 #include <rex/string.h>
+#include <rex/thread.h>  // port 1017
+
+#if REX_PLATFORM_SWITCH
+extern "C" void RexSwitchSetCurrentThreadPriority(int priority);  // core/threading_switch.cpp (port 1017)
+#endif
 
 /*
  * Size of the read-ahead window, in KB. 0 turns it off.
@@ -39,12 +45,25 @@
  * exactly on those 64 KB. The RAM ceiling goes down, not up: 16 windows x 256 KB = 4 MB, against
  * 128 x 64 KB = 8 MB.
  */
-REXCVAR_DEFINE_INT32(sa2_io_window_kb, 256, "Filesystem",
+REXCVAR_DEFINE_INT32(masseffect_io_window_kb, 256, "Filesystem",
                      "Read-ahead per file, in KB (0 = off). Read-only data only.");
+// Port 620 (FNV-NX's, by way of f3-nx v1.0.2, YottaImoto/F3NX 5c276b60, its host_path_file.cpp): a read-only Bink movie
+// (.bik) reads ahead at least 512 KB (a movie streams a few hundred KB a second in reads of a frame or so). With the
+// read-ahead off (masseffect_io_window_kb = 0) nothing changes. The same bytes; one window of 512 KB while a movie is open.
+REXCVAR_DEFINE_BOOL(fnv_io_bink_read_ahead, true, "Filesystem",
+                    "A read-only Bink movie (.bik) reads ahead at least 512 KB (masseffect_io_window_kb above 0; "
+                    "FNV-NX / f3-nx). false: the window every file has");
+
+// Port 894 (upstream rexglue-sdk 3dcc18b, via ncaa14-nx, 2026-12-07; NCAA's saves are read back by size): a write that
+// grows a file updates the entry's cached size at once (a directory listing and NtQueryInformationFile report it).
+REXCVAR_DEFINE_BOOL(host_file_size_update_on_write, true, "Filesystem",
+                    "A write that grows a host file updates its entry's cached size at once, so a directory "
+                    "enumeration or a size query sees the new size (a stat only when the write passes the cached "
+                    "end). false: the size stays as it was when the entry was made or last updated");
 
 // How many windows can exist at once. A hard cap so that opening many files does not eat the RAM.
 // 128 was an arbitrary number; in a whole measured session there were never more than 10 live windows.
-REXCVAR_DEFINE_INT32(sa2_io_windows_max, 16, "Filesystem",
+REXCVAR_DEFINE_INT32(masseffect_io_windows_max, 16, "Filesystem",
                      "Maximum number of files with read-ahead at the same time.");
 
 /*
@@ -69,11 +88,11 @@ REXCVAR_DEFINE_INT32(sa2_io_windows_max, 16, "Filesystem",
  * loading screens there is no correlation between slow reads and stutters. It is on because it
  * bounds the worst case and fixes short reads, not because a gain is expected.
  */
-REXCVAR_DEFINE_INT32(sa2_io_chunk_mb, 4, "Filesystem",
+REXCVAR_DEFINE_INT32(masseffect_io_chunk_mb, 4, "Filesystem",
                      "Splits large direct reads into pieces of this many MB (0 = in a single call).");
 
 /*
- * RAM read cache by blocks (sa2_io_cache_mb, off). The game rereads the same data from the SD
+ * RAM read cache by blocks (masseffect_io_cache_mb, off). The game rereads the same data from the SD
  * every lap.
  *
  * Measured over 5 minutes of play (line `[io] ranges:`):
@@ -107,15 +126,27 @@ REXCVAR_DEFINE_INT32(sa2_io_chunk_mb, 4, "Filesystem",
  *  evicts nonstop, and each 256 KB block is brought in to serve a small request and thrown away
  *  before it is reused. The 256 KB amplification per request eats the savings and more.
  *
- *  It also blocks: `g_cache_mutex` is a single mutex for all files and is held during the disk
- *  read. Any other reading thread waits behind it. (Careful when measuring: that time does not
- *  show in `[io] 15 s`, which only times inside read(); that line showed 32 ms per 15 s while the
- *  game crawled.)
+ *  It also blocked: a single mutex for all files was held during the disk read, and any other
+ *  reading thread waited behind it. (Careful when measuring: that time does not show in
+ *  `[io] 15 s`, which only times inside read(); that line showed 32 ms per 15 s while the game
+ *  crawled.) Port 1017: not any more, and the block size can be chosen: for a game that reads
+ *  one big archive in tiny scattered pieces (torchlight-nx: 157 MB read for 27.7 asked with the
+ *  window, 17.3 with 64 KB blocks) it is worth a try.
  * ================================================================================================
  */
-REXCVAR_DEFINE_INT32(sa2_io_cache_mb, 0, "Filesystem",
+REXCVAR_DEFINE_INT32(masseffect_io_cache_mb, 0, "Filesystem",
                      "RAM cache of what was already read from disk, in MB (0 = off). Read-only data "
                      "only. The game rereads the same data over and over.");
+// Port 1017 (torchlight-nx, 2026-12-26): both only with masseffect_io_cache_mb above 0, read at the first cached read.
+REXCVAR_DEFINE_INT32(masseffect_io_cache_block_kb, 256, "Filesystem",
+                     "Block size of masseffect_io_cache_mb, in KB (4-4096). Small ones (64) for a game that reads one big "
+                     "archive in small scattered pieces; then with masseffect_io_window_kb 0, which comes first")
+    .range(4, 4096);
+REXCVAR_DEFINE_INT32(masseffect_io_cache_ahead, 0, "Filesystem",
+                     "Blocks that masseffect_io_cache_mb reads ahead on a thread of its own after a block it had to read, "
+                     "or a block read ahead that is used (0-8; 0 = none). Off: the card is shared with the game's own "
+                     "reads, and only a trace of the game's reads tells whether they follow one another")
+    .range(0, 8);
 
 /*
  * Read cache by exact range. This is the second attempt, not the block cache above.
@@ -128,7 +159,7 @@ REXCVAR_DEFINE_INT32(sa2_io_cache_mb, 0, "Filesystem",
  * blocks for 132 to 140 ms. They are rereads of the zone pack: the game releases the pack on
  * leaving and asks for it again on entering, with the same offset and the same size.
  *
- * Why by range and not by blocks. The block cache above (sa2_io_cache_mb) failed on the console
+ * Why by range and not by blocks. The block cache above (masseffect_io_cache_mb) failed on the console
  * because of the blocks: only 1 % of the offsets the game asks for are aligned to 256 KB, so it
  * brought 365 KB from the SD for every 110 KB requested (x3.3 amplification) and ended up reading
  * more disk than it saved. Storing the exact range (file, offset, bytes) makes the amplification
@@ -172,21 +203,36 @@ REXCVAR_DEFINE_INT32(sa2_io_cache_mb, 0, "Filesystem",
  * Memory: it comes from the host heap (1,024 MB), not from the GPU heap. With ~506 MB for the guest
  * and the thread stacks, 64 MB leaves margin; 128 would not in the pessimistic case.
  */
-REXCVAR_DEFINE_INT32(sa2_io_ranges_mb, 64, "Filesystem",
+// Port 533 (wwe2k14-nx v1.0.1; rex/filesystem/cache_id_rule.h): the caches' file id by the absolute path, not the path
+// within the device (two packages' same names shared one id, and one's bytes answered the other's read).
+REXCVAR_DEFINE_BOOL(io_cache_id_absolute, true, "Filesystem",
+                    "The read caches key a file by its absolute path (its device's mount path included), so the same "
+                    "name in two devices (every DLC package's catalog files) is two files. false: the path within the "
+                    "device, as before (a read could be answered with another package's bytes)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
+REXCVAR_DEFINE_INT32(masseffect_io_ranges_mb, 64, "Filesystem",
                      "Cache of reads by exact range, total cap in MB (0 = off). 64 = the measured "
                      "footprint of a session (56.6 MB) without evictions; more buys nothing.");
 
 // Floor, in KB. At 4 MB it left out everything that is reread during a race (0.14-2.0 MB).
-REXCVAR_DEFINE_INT32(sa2_io_ranges_min_kb, 256, "Filesystem",
+REXCVAR_DEFINE_INT32(masseffect_io_ranges_min_kb, 256, "Filesystem",
                      "Only reads of this many KB or more are cached. 256 = the point where the simulation "
                      "stops gaining (with 128 evictions go up and hits go down).");
 
 // Compatibility: the old cvar in MB. If a toml sets it to a value > 0, it overrides the KB one.
-REXCVAR_DEFINE_INT32(sa2_io_ranges_min_mb, 0, "Filesystem",
-                     "OBSOLETE (build 131): use sa2_io_ranges_min_kb. If it is > 0 it takes precedence over the KB one.");
+REXCVAR_DEFINE_INT32(masseffect_io_ranges_min_mb, 0, "Filesystem",
+                     "OBSOLETE (build 131): use masseffect_io_ranges_min_kb. If it is > 0 it takes precedence over the KB one.");
+
+// sasrt-nx (2026-11-09 night, the user: "15-20 more memory improvements"; SASRT's docked run mem12: 0 hits in 106
+// lookups over 15 minutes, 61 MB of heap held): with no hit once this many MB have gone in, the cache empties and stops
+// (the game reads from the SD as it would without it).
+REXCVAR_DEFINE_INT32(rex_io_ranges_auto_off_mb, 128, "Filesystem",
+                     "The range cache switches itself off (and frees its memory) when this many MB have gone in without "
+                     "a single hit; 0 never");
 
 // Per-entry ceiling: a single read cannot take more than this out of the total cap.
-REXCVAR_DEFINE_INT32(sa2_io_ranges_max_mb, 12, "Filesystem",
+REXCVAR_DEFINE_INT32(masseffect_io_ranges_max_mb, 12, "Filesystem",
                      "No entry of the range cache exceeds this many MB.");
 
 namespace rex::filesystem {
@@ -201,183 +247,130 @@ std::atomic<int64_t> g_live_windows{0};
 // Above this it does not pay off: the request is already large and the window would only add an extra copy.
 constexpr size_t kSubmissionMaxFraction = 4;  // request <= window/4
 
-/* The read cache (see sa2_io_cache_mb). */
-constexpr size_t kBlockCache = 256 * 1024;
-
-struct BlockCache {
-  std::vector<uint8_t> data;  // may be shorter than kBlockCache at end of file
-  uint64_t usage = 0;            // for the LRU
-};
-
-std::mutex g_cache_mutex;
-std::unordered_map<uint64_t, BlockCache> g_cache;   // key: file id << 32 | block
-std::map<uint64_t, uint64_t> g_cache_lru;            // use -> key, oldest first
+/* The read cache by blocks (masseffect_io_cache_mb; rex/filesystem/block_read_cache.h, port 1017). */
+std::mutex g_cache_ids_mutex;
 std::unordered_map<std::string, uint32_t> g_cache_ids;  // path -> id, so the key is exact
-uint64_t g_cache_bytes = 0;
-uint64_t g_cache_usage = 0;
-uint64_t g_cache_hits = 0;
-uint64_t g_cache_failures = 0;
-uint64_t g_cache_bytes_served = 0;
-uint64_t g_cache_bytes_disk = 0;
-uint64_t g_cache_evicted = 0;
-uint64_t g_cache_report = 0;
-bool g_cache_no_memory = false;  // turned itself off for lack of RAM: not retried
 
 // Stable id per path, assigned the first time it is opened. With it, the block key cannot
 // collide between files (a 64-bit hash could, and a collision would serve another file's data).
 uint32_t IdOfPath(const std::string& path) {
-  std::lock_guard lock(g_cache_mutex);
+  std::lock_guard lock(g_cache_ids_mutex);
   const auto [it, new_value] = g_cache_ids.try_emplace(path, uint32_t(g_cache_ids.size() + 1));
   return it->second;
 }
 
-// Marks a block as just used. Called with g_cache_mutex held.
-void TouchBlock(uint64_t key, BlockCache& block) {
-  if (block.usage) {
-    g_cache_lru.erase(block.usage);
-  }
-  block.usage = ++g_cache_usage;
-  g_cache_lru[block.usage] = key;
+// Never destroyed: its thread may wait on it when the program ends.
+BlockReadCache& Blocks() {
+  static BlockReadCache* const cache = [] {
+    auto* made = new BlockReadCache();
+    made->Configure(size_t(std::max(0, int(REXCVAR_GET(masseffect_io_cache_mb)))) << 20,
+                    size_t(std::clamp(int(REXCVAR_GET(masseffect_io_cache_block_kb)), 4, 4096)) << 10,
+                    uint32_t(std::clamp(int(REXCVAR_GET(masseffect_io_cache_ahead)), 0, 8)));
+    return made;
+  }();
+  return *cache;
 }
 
-// Brings the cache under the limit by dropping the oldest blocks. Called with g_cache_mutex held.
-void PruneCache(size_t limit) {
-  while (g_cache_bytes > limit && !g_cache_lru.empty()) {
-    const auto old = g_cache_lru.begin();
-    const auto it = g_cache.find(old->second);
-    if (it != g_cache.end()) {
-      g_cache_bytes -= it->second.data.size();
-      g_cache.erase(it);
-      ++g_cache_evicted;
+// One piece of a read: at most masseffect_io_chunk_mb, as DirectRead.
+bool ReadPiece(FileHandle* fh, uint64_t offset, uint8_t* out, size_t size, size_t* got) {
+  const int32_t chunk_mb = REXCVAR_GET(masseffect_io_chunk_mb);
+  const size_t piece = chunk_mb > 0 ? std::min(size, size_t(chunk_mb) << 20) : size;
+  return fh->Read(size_t(offset), out, piece, got);
+}
+
+// The thread that reads ahead (masseffect_io_cache_ahead), with handles of its own on the last files it read. Only files
+// that are on the card as the game sees them: a packed one's own path holds other bytes (HostPathEntry::packed).
+struct AheadFiles {
+  std::mutex mutex;
+  std::unordered_map<uint32_t, std::filesystem::path> paths;  // id -> host path
+};
+AheadFiles& AheadPaths() {
+  static AheadFiles* const files = new AheadFiles();
+  return *files;
+}
+
+void AheadThread() {
+#if REX_PLATFORM_SWITCH
+  RexSwitchSetCurrentThreadPriority(0x2C);  // before the game's own (0x3B): it waits for the card nearly all the time
+#endif
+  constexpr size_t kMostHandles = 4;
+  std::vector<std::pair<uint32_t, std::unique_ptr<FileHandle>>> handles;  // the last used at the end
+  std::vector<uint8_t> buffer;
+  while (const auto next = Blocks().TakeAhead()) {
+    auto it = std::find_if(handles.begin(), handles.end(), [&](const auto& h) { return h.first == next->id; });
+    if (it != handles.end()) {
+      std::rotate(it, it + 1, handles.end());
+    } else {
+      std::filesystem::path path;
+      {
+        std::lock_guard lock(AheadPaths().mutex);
+        path = AheadPaths().paths[next->id];
+      }
+      if (handles.size() >= kMostHandles) {
+        handles.erase(handles.begin());
+      }
+      handles.emplace_back(next->id, path.empty() ? nullptr : FileHandle::OpenExisting(path, FileAccess::kGenericRead));
     }
-    g_cache_lru.erase(old);
+    FileHandle* const fh = handles.back().second.get();
+    Blocks().ReadAhead(*next, buffer, [fh](uint64_t offset, uint8_t* out, size_t size, size_t* got) {
+      return fh && ReadPiece(fh, offset, out, size, got);
+    });
+    if (!fh) {
+      handles.pop_back();
+    }
   }
+}
+
+bool StartAheadThread() {
+  rex::thread::Thread::CreationParameters params;
+  params.stack_size = 128 * 1024;
+  static rex::thread::Thread* const thread = rex::thread::Thread::Create(params, AheadThread).release();  // never ends
+  if (thread) {
+    thread->set_name("rex io ahead");
+  } else {
+    REXFS_WARN("[io] no thread for the read-ahead (masseffect_io_cache_ahead): none");
+  }
+  return thread != nullptr;
 }
 
 /*
- * Serves the read from RAM, bringing from disk only the missing blocks (grouped, one pread per
+ * Serves the read from RAM, bringing from disk only the missing blocks (grouped, one read per
  * contiguous range). Returns false if it cannot: then the usual path answers and nothing that
  * matters has been touched.
  */
-bool ReadWithCache(FileHandle* fh, uint32_t id, std::span<uint8_t> buffer, size_t byte_offset,
-                  size_t* out_bytes_read) {
-  const size_t limit = static_cast<size_t>(REXCVAR_GET(sa2_io_cache_mb)) * 1024u * 1024u;
-  const size_t request = buffer.size();
-  if (!limit || !request || !id || g_cache_no_memory) {
+// (Port 1478: the caller asks masseffect_io_cache_mb, 0 by default, before the call.)
+[[gnu::noinline]] bool ReadWithCache(FileHandle* fh, uint32_t id, bool ahead_ok, std::span<uint8_t> buffer, size_t byte_offset,
+                                     size_t* out_bytes_read) {
+  static const bool ahead = REXCVAR_GET(masseffect_io_cache_ahead) > 0 && StartAheadThread();
+  if (ahead && ahead_ok) {
+    std::lock_guard lock(AheadPaths().mutex);
+    AheadPaths().paths.try_emplace(id, fh->path());
+  }
+  bool wants_ahead = false;
+  if (!Blocks().Read(
+          id, byte_offset, buffer, out_bytes_read,
+          [fh](uint64_t offset, uint8_t* out, size_t size, size_t* got) { return ReadPiece(fh, offset, out, size, got); },
+          ahead && ahead_ok, &wants_ahead)) {
     return false;
   }
-  const uint64_t first = byte_offset / kBlockCache;
-  const uint64_t last = (byte_offset + request - 1) / kBlockCache;
-  // A request larger than half the cache would fill it on its own and evict everything useful.
-  if ((last - first + 1) * kBlockCache > limit / 2) {
-    return false;
+  if (wants_ahead) {
+    Blocks().WakeAhead();
   }
-
-  std::lock_guard lock(g_cache_mutex);
-  size_t copied = 0;
-  for (uint64_t b = first; b <= last; ++b) {
-    const uint64_t key = (static_cast<uint64_t>(id) << 32) | b;
-    auto it = g_cache.find(key);
-    if (it == g_cache.end()) {
-      // Contiguous run of missing blocks: a single read for all of them.
-      uint64_t end = b;
-      while (end < last && !g_cache.count((static_cast<uint64_t>(id) << 32) | (end + 1))) {
-        ++end;
-      }
-      const size_t span = static_cast<size_t>(end - b + 1) * kBlockCache;
-      size_t read = 0;
-      /*
-       * If the console does not have that RAM, the cache turns itself off and does not try again:
-       * the game carries on down the usual path. It can never bring the process down for lack of memory.
-       */
-      try {
-        std::vector<uint8_t> tmp(span);
-        /*
-         * Same as DirectRead: in pieces, and a short read is not end of file (the file system
-         * truncates large ones). The loop only stops when a piece returns 0 bytes. Without this,
-         * half-filled blocks would be cached and the game would get incomplete data.
-         */
-        const int32_t chunk_mb = REXCVAR_GET(sa2_io_chunk_mb);
-        const size_t chunk = chunk_mb > 0 ? static_cast<size_t>(chunk_mb) * 1024u * 1024u : span;
-        while (read < span) {
-          size_t n = 0;
-          const size_t requests = std::min(chunk, span - read);
-          if (!fh->Read(b * kBlockCache + read, tmp.data() + read, requests, &n)) {
-            if (read == 0) {
-              return false;  // real error: let the usual path answer
-            }
-            break;
-          }
-          if (n == 0) {
-            break;  // end of file
-          }
-          read += n;
-        }
-        ++g_cache_failures;
-        g_cache_bytes_disk += read;
-        for (uint64_t k = b; k <= end; ++k) {
-          const size_t from = static_cast<size_t>(k - b) * kBlockCache;
-          if (from >= read) {
-            break;  // end of file
-          }
-          const size_t n = std::min(kBlockCache, read - from);
-          const uint64_t ck = (static_cast<uint64_t>(id) << 32) | k;
-          BlockCache& new_value = g_cache[ck];
-          new_value.data.assign(tmp.begin() + from, tmp.begin() + from + n);
-          g_cache_bytes += n;
-          TouchBlock(ck, new_value);
-        }
-      } catch (const std::bad_alloc&) {
-        const uint64_t had = g_cache_bytes >> 20;
-        g_cache_no_memory = true;
-        g_cache.clear();
-        g_cache_lru.clear();
-        g_cache_bytes = 0;
-        REXLOG_WARN("[io] RAM cache: out of memory, switching it off (it was at {} MB). The game keeps reading "
-                    "from disk as before",
-                    had);
-        return false;
-      }
-      PruneCache(limit);
-      it = g_cache.find(key);  // the insertion may have rebuilt the table
-      if (it == g_cache.end()) {
-        break;  // not even the first block had bytes: end of file
-      }
-    } else {
-      ++g_cache_hits;
-      TouchBlock(key, it->second);
-    }
-    const size_t inside = byte_offset + copied - static_cast<size_t>(b * kBlockCache);
-    if (inside >= it->second.data.size()) {
-      break;  // the block ends before the requested range: end of file
-    }
-    const size_t n = std::min(it->second.data.size() - inside, request - copied);
-    std::memcpy(buffer.data() + copied, it->second.data.data() + inside, n);
-    copied += n;
-    if (it->second.data.size() < kBlockCache) {
-      break;  // short block: no more file
-    }
-  }
-  g_cache_bytes_served += copied;
-  *out_bytes_read = copied;
-
-  const uint64_t laps = g_cache_hits + g_cache_failures;
-  if (laps >= g_cache_report + 200) {
-    g_cache_report = laps;
-    REXLOG_INFO("[io] RAM cache: {} blocks ({} MB of {}), {} served from RAM and {} from disk "
-                "({:.1f} % hits); {:.1f} MB delivered, {:.1f} read from the SD, {} blocks "
-                "evicted",
-                g_cache.size(), g_cache_bytes >> 20, REXCVAR_GET(sa2_io_cache_mb), g_cache_hits,
-                g_cache_failures, laps ? 100.0 * double(g_cache_hits) / double(laps) : 0.0,
-                double(g_cache_bytes_served) / 1048576.0, double(g_cache_bytes_disk) / 1048576.0,
-                g_cache_evicted);
+  static std::atomic<uint64_t> reads{0};
+  if (reads.fetch_add(1, std::memory_order_relaxed) % 1000 == 999) {
+    const auto s = Blocks().ReadStats();
+    REXLOG_INFO("[io] RAM cache: {} blocks of {} KB ({} MB of {}), {} from RAM, {} reads of the card; {:.1f} MB served, "
+                "{:.1f} read, {} blocks evicted; ahead: {} read, {} used, {} waited for, {} taken back{}",
+                s.blocks, Blocks().block_bytes() >> 10, s.bytes >> 20, REXCVAR_GET(masseffect_io_cache_mb), s.hits,
+                s.misses, double(s.bytes_served) / 1048576.0, double(s.bytes_read) / 1048576.0, s.evicted, s.ahead_stored,
+                s.ahead_used, s.ahead_waited, s.ahead_taken_back, s.no_memory ? "; OUT OF MEMORY, off" : "");
   }
   return true;
 }
 
 /*
  * ================================================================================================
- * The exact-range cache. See sa2_io_ranges_mb above.
+ * The exact-range cache. See masseffect_io_ranges_mb above.
  *
  * The table is a vector and is scanned in full. This is deliberate: it was sized for a 32 MB cap
  * and a 4 MB floor per entry, where at most eight entries fit and the linear search is eight
@@ -401,6 +394,7 @@ std::vector<RangeEntry> g_ranges;
 uint64_t g_ranges_usage = 0;
 uint64_t g_ranges_bytes = 0;
 bool g_ranges_no_memory = false;  // turned itself off for lack of RAM: not retried
+uint64_t g_ranges_stored = 0;     // sasrt-nx (2026-11-09 night): bytes that went in (rex_io_ranges_auto_off_mb)
 
 // Counters. Atomic so the periodic summary can read them without taking the lock.
 std::atomic<uint64_t> g_ranges_hits{0};
@@ -420,22 +414,49 @@ std::atomic<uint64_t> g_sequential_ranges_mb{0};
 // Last byte read for each file, to detect the sequential sweep. Guarded by g_ranges_mutex.
 std::unordered_map<uint32_t, uint64_t> g_last_ranges_end;
 
+// Port 1478 (host code round, 2026-12-27): what SaveRange (in two places) and TrimRangeCache each had a copy of. With g_ranges_mutex.
+void NoteRangesHeld() {
+  g_ranges_inputs.store(g_ranges.size(), std::memory_order_relaxed);
+  g_ranges_bytes_live.store(g_ranges_bytes, std::memory_order_relaxed);
+}
+// The range cache emptied and off, for good; the MB it held.
+[[gnu::cold, gnu::noinline]] uint64_t SwitchRangesOff() {
+  const uint64_t had = g_ranges_bytes >> 20;
+  g_ranges_no_memory = true;
+  g_ranges.clear();
+  g_ranges_bytes = 0;
+  NoteRangesHeld();
+  return had;
+}
+// The least recently used range taken out of the table (there is one; no two have the same `usage`, and the table has no order).
+[[gnu::noinline]] std::shared_ptr<const std::vector<uint8_t>> TakeOldestRange() {
+  RangeEntry* old = &g_ranges.front();
+  for (RangeEntry& e : g_ranges) {
+    if (e.usage < old->usage) old = &e;
+  }
+  std::shared_ptr<const std::vector<uint8_t>> data = std::move(old->data);
+  g_ranges_bytes -= data->size();  // (an entry has its bytes from the lock it was made under)
+  if (old != &g_ranges.back()) *old = std::move(g_ranges.back());
+  g_ranges.pop_back();
+  return data;
+}
+
 int64_t FloorBytes() {
-  const int64_t old_mb = REXCVAR_GET(sa2_io_ranges_min_mb);
+  const int64_t old_mb = REXCVAR_GET(masseffect_io_ranges_min_mb);
   if (old_mb > 0) {
     return old_mb * 1024 * 1024;  // an old toml sets it: honor it
   }
-  return int64_t(REXCVAR_GET(sa2_io_ranges_min_kb)) * 1024;
+  return int64_t(REXCVAR_GET(masseffect_io_ranges_min_kb)) * 1024;
 }
 
 // Does this read go into the cache? Only the size decides; the constructor already took care of
 // the file being read-only when it gave (or did not give) it an id.
 bool EligibleRange(size_t request) {
-  const int64_t cap = int64_t(REXCVAR_GET(sa2_io_ranges_mb)) * 1024 * 1024;
+  const int64_t cap = int64_t(REXCVAR_GET(masseffect_io_ranges_mb)) * 1024 * 1024;
   if (cap <= 0) {
     return false;
   }
-  const int64_t ceiling = int64_t(REXCVAR_GET(sa2_io_ranges_max_mb)) * 1024 * 1024;
+  const int64_t ceiling = int64_t(REXCVAR_GET(masseffect_io_ranges_max_mb)) * 1024 * 1024;
   if (int64_t(request) < FloorBytes()) {
     g_low_ranges_floor.fetch_add(1, std::memory_order_relaxed);
     return false;
@@ -493,14 +514,22 @@ std::shared_ptr<const std::vector<uint8_t>> SearchRange(uint32_t id, uint64_t di
  * The copy is done outside the lock: it is up to 12 MB of memcpy plus a heap allocation, and
  * neither has any reason to block another thread that only wants to look at the table.
  */
-void SaveRange(uint32_t id, uint64_t displacement, uint32_t request, const uint8_t* data,
-                  size_t bytes) {
+[[gnu::noinline]] void SaveRange(uint32_t id, uint64_t displacement, uint32_t request, const uint8_t* data,
+                                 size_t bytes) {
   if (!bytes) {
     return;
   }
   {
     std::lock_guard lock(g_ranges_mutex);
     if (g_ranges_no_memory) {
+      return;
+    }
+    // sasrt-nx (2026-11-09 night, rex_io_ranges_auto_off_mb): useless here: emptied and off (as for lack of RAM)
+    static const uint64_t auto_off = uint64_t(std::max(0, int(REXCVAR_GET(rex_io_ranges_auto_off_mb)))) << 20;
+    if (auto_off && g_ranges_stored >= auto_off && g_ranges_hits.load(std::memory_order_relaxed) == 0) {
+      const uint64_t had = SwitchRangesOff();
+      REXLOG_INFO("[io] range cache: no hit in {} MB stored, switched off ({} MB freed; rex_io_ranges_auto_off_mb)",
+                  g_ranges_stored >> 20, had);
       return;
     }
     // The load sweep does not go in. Decided here, before copying the megabytes.
@@ -520,20 +549,15 @@ void SaveRange(uint32_t id, uint64_t displacement, uint32_t request, const uint8
     uint64_t had = 0;
     {
       std::lock_guard lock(g_ranges_mutex);
-      had = g_ranges_bytes >> 20;
-      g_ranges_no_memory = true;
-      g_ranges.clear();
-      g_ranges_bytes = 0;
+      had = SwitchRangesOff();
     }
-    g_ranges_inputs.store(0, std::memory_order_relaxed);
-    g_ranges_bytes_live.store(0, std::memory_order_relaxed);
     REXLOG_WARN("[io] range cache: out of memory, switching it off (it was at {} MB). The game keeps reading "
                 "from disk as before",
                 had);
     return;
   }
 
-  const size_t cap = size_t(REXCVAR_GET(sa2_io_ranges_mb)) * 1024u * 1024u;
+  const size_t cap = size_t(REXCVAR_GET(masseffect_io_ranges_mb)) * 1024u * 1024u;
   std::lock_guard lock(g_ranges_mutex);
   for (const auto& e : g_ranges) {
     if (e.id == id && e.displacement == displacement && e.request == request) {
@@ -547,24 +571,55 @@ void SaveRange(uint32_t id, uint64_t displacement, uint32_t request, const uint8
   new_entry.data = std::move(copy);
   new_entry.usage = ++g_ranges_usage;
   g_ranges_bytes += bytes;
+  g_ranges_stored += bytes;  // sasrt-nx (2026-11-09 night)
 
   // LRU: evict the oldest until it fits. The entry just added has the highest use count, so it is
   // never the one evicted.
   while (g_ranges_bytes > cap && g_ranges.size() > 1) {
-    size_t old = 0;
-    for (size_t i = 1; i < g_ranges.size(); ++i) {
-      if (g_ranges[i].usage < g_ranges[old].usage) {
-        old = i;
-      }
-    }
-    g_ranges_bytes -= g_ranges[old].data->size();
-    g_ranges.erase(g_ranges.begin() + static_cast<ptrdiff_t>(old));
+    TakeOldestRange();
     g_ranges_evictions.fetch_add(1, std::memory_order_relaxed);
   }
-  g_ranges_inputs.store(g_ranges.size(), std::memory_order_relaxed);
-  g_ranges_bytes_live.store(g_ranges_bytes, std::memory_order_relaxed);
+  NoteRangesHeld();
+}
+
+// Port 1478: ReadSync's look into the range cache (SearchRange), for the large reads only.
+[[gnu::noinline]] bool ReadFromRange(uint32_t id, size_t byte_offset, std::span<uint8_t> buffer, size_t* out_bytes_read) {
+  // The lock only lasts as long as the table lookup; the memcpy happens outside it, and the
+  // shared_ptr keeps the data alive even if another thread evicts this entry while we copy.
+  const auto data = SearchRange(id, byte_offset, uint32_t(buffer.size()));
+  if (!data) return false;
+  const size_t n = std::min(data->size(), buffer.size());
+  std::memcpy(buffer.data(), data->data(), n);
+  *out_bytes_read = n;
+  g_ranges_hits.fetch_add(1, std::memory_order_relaxed);
+  g_ranges_bytes_ram.fetch_add(n, std::memory_order_relaxed);
+  return true;
+}
+
+// masseffect_io_preload_verify: a read from the preload store compared with the card's bytes.
+[[gnu::cold, gnu::noinline]] void VerifyRead(FileHandle* fh, uint32_t trace_tag, size_t byte_offset, std::span<const uint8_t> buffer,
+                                             size_t bytes_read) {
+  std::vector<uint8_t> check(buffer.size());
+  size_t n = 0;
+  const bool read = fh->Read(byte_offset, check.data(), buffer.size(), &n);
+  startup_trace::ReportVerify(trace_tag, byte_offset, buffer.size(),
+                              read && n == bytes_read && std::memcmp(check.data(), buffer.data(), n) == 0);
 }
 }  // namespace
+
+uint64_t TrimRangeCache(uint64_t keep_bytes) {  // sasrt-nx (2026-11-09): host_path_file.h
+  std::vector<std::shared_ptr<const std::vector<uint8_t>>> gone;  // freed outside the lock
+  uint64_t freed = 0;
+  {
+    std::lock_guard lock(g_ranges_mutex);
+    while (g_ranges_bytes > keep_bytes && !g_ranges.empty()) {
+      gone.push_back(TakeOldestRange());
+      freed += gone.back()->size();
+    }
+    NoteRangesHeld();
+  }
+  return freed;
+}
 
 StatsRanges ReadStatsRanges() {
   StatsRanges e;
@@ -580,7 +635,7 @@ StatsRanges ReadStatsRanges() {
   e.sequential = g_sequential_ranges.load(std::memory_order_relaxed);
   e.sequential_bytes = g_sequential_ranges_mb.load(std::memory_order_relaxed);
   e.floor_kb = uint64_t(FloorBytes() / 1024);
-  const int32_t cap = REXCVAR_GET(sa2_io_ranges_mb);
+  const int32_t cap = REXCVAR_GET(masseffect_io_ranges_mb);
   e.cap_mb = cap > 0 ? uint64_t(cap) : 0;
   {
     std::lock_guard lock(g_ranges_mutex);
@@ -605,10 +660,18 @@ HostPathFile::HostPathFile(uint32_t file_access, HostPathEntry* entry,
     : File(file_access, entry), file_handle_(std::move(file_handle)) {
   // The window is decided once, at open time. Conditions: there is a handle (it is not a directory),
   // the device is read-only, the file was not opened for writing and the cvar allows it.
-  const int32_t kb = REXCVAR_GET(sa2_io_window_kb);
+  int32_t kb = REXCVAR_GET(masseffect_io_window_kb);
   const bool wants_write =
       (file_access & (FileAccess::kGenericWrite | FileAccess::kFileWriteData |
                       FileAccess::kFileAppendData | FileAccess::kGenericAll)) != 0;
+  // Port 620 (fnv_io_bink_read_ahead): a Bink movie's window at least 512 KB.
+  static const bool bink_read_ahead = REXCVAR_GET(fnv_io_bink_read_ahead);
+  if (bink_read_ahead && kb > 0 && kb < 512 && file_handle_ && entry && entry->is_read_only() && !wants_write) {
+    const auto& name = entry->name();
+    if (name.size() >= 4 && rex::string::compare_case(name.c_str() + name.size() - 4, ".bik") == 0) {
+      kb = 512;
+    }
+  }
   /*
    * The RAM cache, with the same conditions as the window except that it has its own cvar. The id
    * is requested once, at open time, so the path map is not touched on every read.
@@ -619,8 +682,10 @@ HostPathFile::HostPathFile(uint32_t file_access, HostPathEntry* entry,
    * serving a stale copy would mean a corrupt save.
    */
   if (file_handle_ && entry && entry->is_read_only() && !wants_write &&
-      (REXCVAR_GET(sa2_io_cache_mb) > 0 || REXCVAR_GET(sa2_io_ranges_mb) > 0)) {
-    cache_id_ = IdOfPath(entry->path());
+      (REXCVAR_GET(masseffect_io_cache_mb) > 0 || REXCVAR_GET(masseffect_io_ranges_mb) > 0)) {
+    // Port 533 (wwe2k14-nx, 2026-11-20): the absolute path, mount path included (io_cache_id_absolute).
+    static const bool absolute = REXCVAR_GET(io_cache_id_absolute);
+    cache_id_ = IdOfPath(::rex::filesystem::CacheIdKey(absolute, entry->path(), entry->absolute_path()));
   }
   // Startup trace / preload (startup_trace.cpp): same read-only condition, so saves and profiles
   // are never recorded or served from the preload store.
@@ -628,7 +693,7 @@ HostPathFile::HostPathFile(uint32_t file_access, HostPathEntry* entry,
     trace_tag_ = startup_trace::OnOpen(static_cast<HostPathDevice*>(entry->device()), entry->path());
   }
   if (file_handle_ && kb > 0 && entry && entry->is_read_only() && !wants_write) {
-    const int64_t max = REXCVAR_GET(sa2_io_windows_max);
+    const int64_t max = REXCVAR_GET(masseffect_io_windows_max);
     if (g_live_windows.fetch_add(1, std::memory_order_relaxed) < max) {
       window_size_ = static_cast<size_t>(kb) * 1024u;
       active_window_ = true;
@@ -643,10 +708,26 @@ HostPathFile::~HostPathFile() {
   if (counted_window_) {
     g_live_windows.fetch_sub(1, std::memory_order_relaxed);
   }
+  // culdcept-nx (2026-11-20, filesystem_keep_open): a read-only open of a read-only device leaves its handle parked for
+  // the next open of the same file (HostPathEntry::Park).
+  const bool wants_write =
+      (file_access() & (FileAccess::kGenericWrite | FileAccess::kFileWriteData |
+                        FileAccess::kFileAppendData | FileAccess::kGenericAll)) != 0;
+  if (file_handle_ && entry() && entry()->is_read_only() && !wants_write) {
+    static_cast<HostPathEntry*>(entry())->Park(std::move(file_handle_));
+  }
 }
 
 void HostPathFile::Destroy() {
+  // renut-ultimate (2026-11-20, port 203): sims3-nx (github.com/Zumoly/sims3-nx, GPL-3.0, v0.1.1). Nothing acted on FileDispositionInformation's delete flag
+  // (xboxkrnl_io_info.cpp records it on the entry), so a file a game marks for deletion stayed: The Sims 3 deletes a
+  // marker when a save is complete, and every save loaded as corrupt. Horizon cannot delete an open file, so this
+  // runs after the handle is closed; with another handle still open the delete fails, and that handle's close tries
+  // again.
+  rex::filesystem::Entry* const closing = entry();
+  const bool remove = closing && closing->delete_on_close();
   delete this;
+  if (remove) closing->Delete();
 }
 
 // fsync on POSIX, FlushFileBuffers on Windows. Called by NtFlushBuffersFile, which the game uses right
@@ -667,11 +748,11 @@ X_STATUS HostPathFile::Flush() {
  * GamerProfile.sav", then the game deleted the .tmp and the profile was never saved. On Switch the
  * host handle is closed around the rename and reopened on the new path with the same access.
  */
-X_STATUS HostPathFile::Rename(const std::filesystem::path& file_path) {
+X_STATUS HostPathFile::Rename(const std::filesystem::path& file_path, bool replace_existing) {
 #if REX_PLATFORM_SWITCH
   if (file_handle_) {
     file_handle_.reset();
-    const X_STATUS status = entry()->Rename(file_path);
+    const X_STATUS status = entry()->Rename(file_path, replace_existing);
     auto* host_entry = static_cast<HostPathEntry*>(entry());
     file_handle_ = rex::filesystem::FileHandle::OpenExisting(
         host_entry->host_path(), file_access(),
@@ -683,7 +764,14 @@ X_STATUS HostPathFile::Rename(const std::filesystem::path& file_path) {
     return status;
   }
 #endif
-  return entry()->Rename(file_path);
+  return entry()->Rename(file_path, replace_existing);
+}
+
+[[gnu::cold, gnu::noinline]] void HostPathFile::DropWindow() {
+  active_window_ = false;
+  window_bytes_ = 0;
+  window_.clear();
+  window_.shrink_to_fit();
 }
 
 bool HostPathFile::FillWindow(size_t byte_offset, size_t request, std::span<uint8_t> buffer,
@@ -697,10 +785,7 @@ bool HostPathFile::FillWindow(size_t byte_offset, size_t request, std::span<uint
   g_filled.fetch_add(1, std::memory_order_relaxed);
   if (!file_handle_->Read(byte_offset, window_.data(), window_size_, &read)) {
     // Real error. The window is turned off and the normal path answers.
-    window_bytes_ = 0;
-    active_window_ = false;
-    window_.clear();
-    window_.shrink_to_fit();
+    DropWindow();
     return false;
   }
 
@@ -718,10 +803,7 @@ bool HostPathFile::FillWindow(size_t byte_offset, size_t request, std::span<uint
      * only add an extra trip per read: it is turned off for this file.
      */
     if (++short_window_ >= 4) {
-      active_window_ = false;
-      window_bytes_ = 0;
-      window_.clear();
-      window_.shrink_to_fit();
+      DropWindow();
     }
     return false;
   }
@@ -735,7 +817,7 @@ bool HostPathFile::FillWindow(size_t byte_offset, size_t request, std::span<uint
 }
 
 /*
- * The direct read, split into pieces. See sa2_io_chunk_mb above.
+ * The direct read, split into pieces. See masseffect_io_chunk_mb above.
  *
  * It must return exactly the same as a single pread in every case the game can see: success with
  * whatever count results, and X_STATUS_END_OF_FILE only if the first call really fails.
@@ -743,7 +825,7 @@ bool HostPathFile::FillWindow(size_t byte_offset, size_t request, std::span<uint
 X_STATUS HostPathFile::DirectRead(std::span<uint8_t> buffer, size_t byte_offset,
                                    size_t* out_bytes_read) {
   const size_t request = buffer.size();
-  const int32_t chunk_mb = REXCVAR_GET(sa2_io_chunk_mb);
+  const int32_t chunk_mb = REXCVAR_GET(masseffect_io_chunk_mb);
   const size_t chunk = chunk_mb > 0 ? static_cast<size_t>(chunk_mb) * 1024u * 1024u : 0;
 
   if (!chunk || request <= chunk) {
@@ -791,14 +873,7 @@ X_STATUS HostPathFile::ReadSync(std::span<uint8_t> buffer, size_t byte_offset,
   const size_t request = buffer.size();
   // Records the read (record mode) or serves it from the preload store (preload mode).
   if (trace_tag_ && startup_trace::OnRead(trace_tag_, byte_offset, buffer, out_bytes_read)) {
-    if (startup_trace::VerifyEnabled()) {
-      std::vector<uint8_t> check(request);
-      size_t n = 0;
-      const bool read = file_handle_->Read(byte_offset, check.data(), request, &n);
-      startup_trace::ReportVerify(trace_tag_, byte_offset, request,
-                                  read && n == *out_bytes_read &&
-                                      std::memcmp(check.data(), buffer.data(), n) == 0);
-    }
+    if (startup_trace::VerifyEnabled()) [[unlikely]] VerifyRead(file_handle_.get(), trace_tag_, byte_offset, buffer, *out_bytes_read);
     return X_STATUS_SUCCESS;
   }
   if (active_window_ && request && request <= window_size_ / kSubmissionMaxFraction) {
@@ -823,10 +898,7 @@ X_STATUS HostPathFile::ReadSync(std::span<uint8_t> buffer, size_t byte_offset,
      * repeat of the measured case where 4.1 MB of SD reads served 0.3 MB without anyone noticing.
      */
     if (active_window_ && filled_window_ >= 8 && window_hits_ < filled_window_) {
-      active_window_ = false;
-      window_bytes_ = 0;
-      window_.clear();
-      window_.shrink_to_fit();
+      DropWindow();
     }
 
     if (served) {
@@ -836,31 +908,23 @@ X_STATUS HostPathFile::ReadSync(std::span<uint8_t> buffer, size_t byte_offset,
   }
 
   /*
-   * The exact-range cache, before going to disk. See sa2_io_ranges_mb.
+   * The exact-range cache, before going to disk. See masseffect_io_ranges_mb.
    *
    * It is the only thing between the game and the SD for large reads: the zone pack that the game
    * releases on leaving and asks for again on entering, byte for byte, at the same place and with
    * the same size. Those rereads are the ones that block for 11 to 140 ms in the middle of a lap.
    */
   const bool eligible_range = cache_id_ && EligibleRange(request);
-  if (eligible_range) {
-    // The lock only lasts as long as the table lookup; the memcpy happens outside it, and the
-    // shared_ptr keeps the data alive even if another thread evicts this entry while we copy.
-    if (auto data = SearchRange(cache_id_, byte_offset, uint32_t(request))) {
-      const size_t n = std::min(data->size(), request);
-      std::memcpy(buffer.data(), data->data(), n);
-      *out_bytes_read = n;
-      g_ranges_hits.fetch_add(1, std::memory_order_relaxed);
-      g_ranges_bytes_ram.fetch_add(n, std::memory_order_relaxed);
-      return X_STATUS_SUCCESS;
-    }
+  if (eligible_range && ReadFromRange(cache_id_, byte_offset, buffer, out_bytes_read)) {
+    return X_STATUS_SUCCESS;
   }
 
-  // The RAM cache, before going to disk. See sa2_io_cache_mb: the game rereads the same data every
+  // The RAM cache, before going to disk. See masseffect_io_cache_mb: the game rereads the same data every
   // lap, and those reads are what make a facade take a while to get its proper texture.
-  if (cache_id_ && request) {
+  if (cache_id_ && request && REXCVAR_GET(masseffect_io_cache_mb) > 0) [[unlikely]] {
     size_t read = 0;
-    if (ReadWithCache(file_handle_.get(), cache_id_, buffer, byte_offset, &read)) {
+    const bool plain = !static_cast<HostPathEntry*>(entry())->packed();  // port 1017: only such a file is read ahead
+    if (ReadWithCache(file_handle_.get(), cache_id_, plain, buffer, byte_offset, &read)) {
       *out_bytes_read = read;
       return X_STATUS_SUCCESS;
     }
@@ -871,8 +935,8 @@ X_STATUS HostPathFile::ReadSync(std::span<uint8_t> buffer, size_t byte_offset,
 
   /*
    * And here what just arrived is stored. None of this happens with a shared lock held: the read
-   * above has already finished. That exact mistake (g_cache_mutex held inside the pread) is what
-   * made the block cache block the other threads without showing in any counter.
+   * above has already finished. That exact mistake (a mutex held inside the pread) is what
+   * made the block cache block the other threads without showing in any counter (until port 1017).
    */
   if (eligible_range && state == X_STATUS_SUCCESS && *out_bytes_read) {
     g_ranges_failures.fetch_add(1, std::memory_order_relaxed);
@@ -898,6 +962,12 @@ X_STATUS HostPathFile::WriteSync(std::span<const uint8_t> buffer, size_t byte_of
   window_bytes_ = 0;
 
   if (file_handle_->Write(byte_offset, buffer.data(), buffer.size(), out_bytes_written)) {
+    // Port 894: only a write that passes the cached end asks the disk (the entry's own stat; a rewrite in place costs
+    // nothing); no entry or no byte count, nothing.
+    if (entry_ && out_bytes_written && REXCVAR_GET(host_file_size_update_on_write) &&
+        uint64_t(byte_offset) + uint64_t(*out_bytes_written) > uint64_t(entry_->size())) {
+      entry_->update();
+    }
     return X_STATUS_SUCCESS;
   } else {
     return X_STATUS_END_OF_FILE;

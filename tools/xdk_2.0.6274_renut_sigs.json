@@ -1,0 +1,2756 @@
+{
+ "D3DBaseTexture_GetLevelCount": {
+  "address": "8227D1D8",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 4,
+  "mask": "struct",
+  "signature": "f0315b1fb3bdd1d5f34937139ecef64512c9facc",
+  "unique": false,
+  "xdk": "2.0.6274"
+ },
+ "D3DConstantBuffer_Unlock": {
+  "address": "8226CC80",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 3,
+  "mask": "struct",
+  "signature": "0efc10fb04e7668cef1adf3ade22589b06df777d",
+  "unique": false,
+  "xdk": "2.0.6274"
+ },
+ "D3DCubeTexture_GetCubeMapSurface": {
+  "address": "8227D6D8",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 46,
+  "mask": "struct",
+  "signature": "2dc78044ca6fcedecc0ea2945f107bdecb267e0b",
+  "unique": false,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_AcquireThreadOwnership": {
+  "address": "8227E3F8",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 16,
+  "mask": "struct",
+  "signature": "15d7a86ba3439950ceca914a354c38ce74c66008",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_AddRef": {
+  "address": "8227E308",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 5,
+  "mask": "struct",
+  "signature": "5e9f2de7bb90a78ffc9553c1c849ec28019d36cc",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_BeginTiling": {
+  "address": "822918B0",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 233,
+  "mask": "struct",
+  "signature": "42830cc0f070193d0b4e31b32a5f85ed80f39565",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_BeginVertices": {
+  "address": "8226A110",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 296,
+  "mask": "struct",
+  "signature": "3cc8797da74ffbb4a9b270e1647979001c606695",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_BlockUntilIdle": {
+  "address": "822783B0",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 30,
+  "mask": "struct",
+  "signature": "d2c19c49b7e19129e31859f83d8f0dc9477f42cd",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_Clear": {
+  "address": "82293630",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 47,
+  "mask": "struct",
+  "signature": "df8b074760bc5c4cc68e626d68209aa371d2ca0d",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_ClearF": {
+  "address": "82294C00",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 73,
+  "mask": "struct",
+  "signature": "84b6690d58e4cb21a912e903df0f846039e99358",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_CreateIndexBuffer": {
+  "address": "8226CB88",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 43,
+  "mask": "struct",
+  "signature": "41416333263804ee69c45f5acd724dfaa1cc1c36",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_CreatePixelShader": {
+  "address": "822612B8",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 68,
+  "mask": "struct",
+  "signature": "5ced46e01de15484e7d51527806b3e320d429c7e",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_CreateSurface": {
+  "address": "8227DAC8",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 74,
+  "mask": "struct",
+  "signature": "47a451f6a0b74c119f7298966bbe644c6e8de04a",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_CreateTexture": {
+  "address": "8227D9A8",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 72,
+  "mask": "struct",
+  "signature": "53ddf67e592b506aa06cc911bd6b8d7296062293",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_CreateVertexBuffer": {
+  "address": "8226C938",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 45,
+  "mask": "struct",
+  "signature": "15118e32a83abeb347ef5ad246e58be96d47193f",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_CreateVertexDeclaration": {
+  "address": "82261C40",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 33,
+  "mask": "struct",
+  "signature": "3de221c6e3e43fb6b4505ae7df4a599e6d5fa365",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_CreateVertexShader": {
+  "address": "82261738",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 60,
+  "mask": "struct",
+  "signature": "773f0ec32ce8d6768deaad9f756d7a96e110aad4",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_DrawIndexedTessellatedVertices": {
+  "address": "8226B838",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 374,
+  "mask": "struct",
+  "signature": "ce64f227327987e8d75eb66af2ee0a55d489d37d",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_DrawIndexedVertices": {
+  "address": "8226AF68",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 278,
+  "mask": "struct",
+  "signature": "59a5baf4608a5b2bcd2c3d0a7c822482e5397630",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_DrawVertices": {
+  "address": "8226AB78",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 251,
+  "mask": "struct",
+  "signature": "20e33033106868cf6231fe049a05d27cd53ce762",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_DrawVerticesUP": {
+  "address": "8226A5C0",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 18,
+  "mask": "struct",
+  "signature": "2623371955ac0e9f72f2212eede04cad34a7c979",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_EndTiling": {
+  "address": "82291C58",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 284,
+  "mask": "struct",
+  "signature": "db28566c2460257a620b1f36fb1a90ceb338d776",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetDeviceCaps": {
+  "address": "8227FCF8",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 5,
+  "mask": "struct",
+  "signature": "0e9a9642c398b32016823c7a2272dddf4d610ea3",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetDisplayMode": {
+  "address": "8227FD28",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 9,
+  "mask": "struct",
+  "signature": "ac397f520d294f9da308dd0fae500197583272e5",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_AlphaBlendEnable": {
+  "address": "8226E370",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 3,
+  "mask": "struct",
+  "signature": "1216636c9f50104d0437eb5be32689610425e656",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_AlphaFunc": {
+  "address": "8226E7A0",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 3,
+  "mask": "struct",
+  "signature": "84de5a7c62d50fffc5d69261a5ca09e57d1082e9",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_AlphaRef": {
+  "address": "8226E750",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 11,
+  "mask": "struct",
+  "signature": "5fa0763b9cb7fdddd93f2bc793d97fa6cf99406e",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_AlphaTestEnable": {
+  "address": "8226E268",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 3,
+  "mask": "struct",
+  "signature": "a8449e903293aff4a78c69ca1dbbadb650ff7db0",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_AlphaToMaskEnable": {
+  "address": "8226FAF8",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 3,
+  "mask": "struct",
+  "signature": "6f1eb8d14fdb6d6e55cfd09867aa243bad4ca76a",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_AlphaToMaskOffsets": {
+  "address": "8226FB28",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 5,
+  "mask": "struct",
+  "signature": "95a4fa972e4ac61bca245231150de73294931610",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_BlendFactor": {
+  "address": "8226E850",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 32,
+  "mask": "struct",
+  "signature": "07c32852785904e7a2b893bb619ed993bf3e77ec",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_BlendOp": {
+  "address": "8226E400",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 3,
+  "mask": "struct",
+  "signature": "4cb13df7a95d11ac22aecb220e876218e7d489ad",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_BlendOpAlpha": {
+  "address": "8226E590",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 3,
+  "mask": "struct",
+  "signature": "fbc6ef7bfa4b302918b50dffd72ccc7924df28fd",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_Buffer2Frames": {
+  "address": "8226E998",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 3,
+  "mask": "struct",
+  "signature": "ce56fcf97ae3ef44ee13257d2b83bd88c536fed2",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_CCWStencilFail": {
+  "address": "8226EBF0",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 3,
+  "mask": "struct",
+  "signature": "f481994ed25389e5ecdbedc2356127c8b9961c8b",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_CCWStencilFunc": {
+  "address": "8226EBB8",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 3,
+  "mask": "struct",
+  "signature": "b2461bfa26bfa597984a26bebf6adae16d38116d",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_CCWStencilMask": {
+  "address": "8226ED00",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 2,
+  "mask": "struct",
+  "signature": "098e3ff568d0bec0db253e934d1b4cb68d21865a",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_CCWStencilPass": {
+  "address": "8226EC58",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 3,
+  "mask": "struct",
+  "signature": "7ad49d40717f7c1e8e2adf1aa97482c2bc94d68e",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_CCWStencilRef": {
+  "address": "8226ECE0",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 2,
+  "mask": "struct",
+  "signature": "f32f296ad5e47734c3def12d217214feb95fb7a6",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_CCWStencilWriteMask": {
+  "address": "8226ED20",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 2,
+  "mask": "struct",
+  "signature": "483c03b0629a86ff537f80aa32538c02ee4650ee",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_CCWStencilZFail": {
+  "address": "8226EC28",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 3,
+  "mask": "struct",
+  "signature": "080ced03a7a58aadfab654d296f4a6cff69ee4d6",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_ClipPlaneEnable": {
+  "address": "8226ED68",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 3,
+  "mask": "struct",
+  "signature": "8c0617430df89b9d79ca52405958939d2eba697e",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_ColorWriteEnable": {
+  "address": "8226EF90",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 2,
+  "mask": "struct",
+  "signature": "efa18a1b70b8eae28a4eede430f5ef5ceb481864",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_ColorWriteEnable1": {
+  "address": "8226EFD0",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 2,
+  "mask": "struct",
+  "signature": "982093651b7fdaf2aa28740bf5407c9f0522a0ba",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_ColorWriteEnable2": {
+  "address": "8226F010",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 2,
+  "mask": "struct",
+  "signature": "9b26f14d4fe2adaee67beeed501c5bba397b8e25",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_ColorWriteEnable3": {
+  "address": "8226F050",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 2,
+  "mask": "struct",
+  "signature": "98e7e107a40389eef2ef32b5330eaa31e8f1479f",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_CullMode": {
+  "address": "8226E200",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 3,
+  "mask": "struct",
+  "signature": "cc8eaa71c05d317ec1e5294ca9ad44fc7578f8e2",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_DepthBias": {
+  "address": "8226EEF8",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 4,
+  "mask": "struct",
+  "signature": "84468064044fdd7f83bb5af0b58e2b94d84e2fe3",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_DestBlend": {
+  "address": "8226E520",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 3,
+  "mask": "struct",
+  "signature": "c7af09424d38700fe7f76d2d37e5a8964afa8709",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_DestBlendAlpha": {
+  "address": "8226E670",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 3,
+  "mask": "struct",
+  "signature": "be7c047aa588ff556d11e0a00b603a1dc8ac0cd3",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_DiscardBand_X": {
+  "address": "8226FBC0",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 2,
+  "mask": "struct",
+  "signature": "a13e39c969fa99541c85180637e0cb2fa53e656a",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_DiscardBand_Y": {
+  "address": "8226FBF0",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 2,
+  "mask": "struct",
+  "signature": "066dd68b0805ee7bd235d1547f82f8c68880709b",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_FillMode": {
+  "address": "8226E230",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 3,
+  "mask": "struct",
+  "signature": "d4d1244999499dcb2d287a059b75740c4379d273",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_GuardBand_X": {
+  "address": "8226FB68",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 2,
+  "mask": "struct",
+  "signature": "6cbd3158b36274da1e49f4c3a84ce176db2b1e73",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_GuardBand_Y": {
+  "address": "8226FB98",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 2,
+  "mask": "struct",
+  "signature": "9bac26ef9239c7ff076e3aaac531827ada8712c0",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_HalfPixelOffset": {
+  "address": "8226FA70",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 3,
+  "mask": "struct",
+  "signature": "ee5e34fb94a7beab139635434e7ef7024fbbcb40",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_HiStencilEnable": {
+  "address": "8226FCB0",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 3,
+  "mask": "struct",
+  "signature": "929cab1e1e22f17201ed194f7e6dd66abe9445db",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_HiStencilFunc": {
+  "address": "8226FD10",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 3,
+  "mask": "struct",
+  "signature": "e3b58ba1d772dd788d2afafdb06daa2cc8ab6a9b",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_HiStencilRef": {
+  "address": "8226FD38",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 2,
+  "mask": "struct",
+  "signature": "1fadf631e3341bf0707b7fdc82b541abdf8db252",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_HiStencilWriteEnable": {
+  "address": "8226FCE0",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 3,
+  "mask": "struct",
+  "signature": "620cfa48395c6fe3052bc3b6b85167d9bd114eb0",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_HiZEnable": {
+  "address": "8226FC18",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 3,
+  "mask": "struct",
+  "signature": "ca1ca013b459037289c2bcdf7a53a4b1d690b209",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_HiZWriteEnable": {
+  "address": "8226FC80",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 3,
+  "mask": "struct",
+  "signature": "9aa69fc68124b3dd96c6370c3a3a2f8c3964c965",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_HighPrecisionBlendEnable": {
+  "address": "8226F788",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 2,
+  "mask": "struct",
+  "signature": "a49ce6d0ffdc4493e12ae3b7ddfbab33e429529b",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_HighPrecisionBlendEnable1": {
+  "address": "8226F838",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 2,
+  "mask": "struct",
+  "signature": "f053aad3f2f23ad5f20eb5a4bed50c69e86405ff",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_HighPrecisionBlendEnable2": {
+  "address": "8226F8E8",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 2,
+  "mask": "struct",
+  "signature": "64d8069549c274873b3d2cea99a25b18293b9be5",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_HighPrecisionBlendEnable3": {
+  "address": "8226F998",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 2,
+  "mask": "struct",
+  "signature": "72793ea09ee5accf51df2d946bb8391f718a2bd4",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_LastPixel": {
+  "address": "8226E8F8",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 3,
+  "mask": "struct",
+  "signature": "b526a374444c3dfa0c501e50a55c018522f51a36",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_LineWidth": {
+  "address": "8226E948",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 12,
+  "mask": "struct",
+  "signature": "bc8a1098df58ad4774d0da2d6779f47d487e2cfd",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_MaxTessellationLevel": {
+  "address": "8226FA00",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 4,
+  "mask": "struct",
+  "signature": "05e9d3a63671621f5ae74dab27eb2832366c9693",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_MinTessellationLevel": {
+  "address": "8226F9C8",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 4,
+  "mask": "struct",
+  "signature": "fab5cc045d454d7b8471b0abc92671b7c90984a3",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_MultiSampleAntiAlias": {
+  "address": "8226EF28",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 3,
+  "mask": "struct",
+  "signature": "b73a9922ecf37668eeba7b6bccafeaf4896525f8",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_MultiSampleMask": {
+  "address": "8226EF50",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 2,
+  "mask": "struct",
+  "signature": "a917abde716f8fe84ce9892a4a163b4dddec795b",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_PointSize": {
+  "address": "8226F0B8",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 4,
+  "mask": "struct",
+  "signature": "3755abef8fcaa2c179e8d46b344e6e63fbd2acdd",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_PointSizeMax": {
+  "address": "8226F168",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 4,
+  "mask": "struct",
+  "signature": "a6d893f093477384da3958d768ff006439ce73a6",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_PointSizeMin": {
+  "address": "8226F110",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 4,
+  "mask": "struct",
+  "signature": "8c7fe35aec2a9bc6c6df47e1854a12defd28d269",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_PointSpriteEnable": {
+  "address": "8226F060",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 2,
+  "mask": "struct",
+  "signature": "0aa5a09cd976cf1cbd9549f54148a9c0d5bdf411",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_PresentImmediateThreshold": {
+  "address": "8226FD60",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 3,
+  "mask": "struct",
+  "signature": "7f787279de87eb29e1f7c7e16d124ae30bd176c6",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_PresentInterval": {
+  "address": "8226FD48",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 2,
+  "mask": "struct",
+  "signature": "0dd30ed7f55a1feafcb4db8865e2bfd7e57f522a",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_PrimitiveResetEnable": {
+  "address": "8226FAA0",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 3,
+  "mask": "struct",
+  "signature": "2fdaf0f0bb1bf2fbebcdd32c38b4bd44aac30312",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_PrimitiveResetIndex": {
+  "address": "8226FAD0",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 2,
+  "mask": "struct",
+  "signature": "000dd2189c8be21e27113c0271af1cea79066a28",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_ScissorTestEnable": {
+  "address": "8226ED88",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 2,
+  "mask": "struct",
+  "signature": "d41a67355c0d60ffe6b014e438ac318383526e37",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_SeparateAlphaBlendEnable": {
+  "address": "8226E708",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 3,
+  "mask": "struct",
+  "signature": "2a33e651fbbdded04d971437e619b775cb0038df",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_SlopeScaleDepthBias": {
+  "address": "8226EE38",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 7,
+  "mask": "struct",
+  "signature": "5895627f438042a0dee185e98e45721d025688dd",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_SrcBlend": {
+  "address": "8226E490",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 3,
+  "mask": "struct",
+  "signature": "baab902632008c468800c4da966c438b5f1fa632",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_SrcBlendAlpha": {
+  "address": "8226E600",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 3,
+  "mask": "struct",
+  "signature": "140d52c2db5858666d5780f334d95369d0fd8f0a",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_StencilEnable": {
+  "address": "8226EA88",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 2,
+  "mask": "struct",
+  "signature": "95bdeed6add54699db04b337f3827584a53d72fb",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_StencilFail": {
+  "address": "8226EB20",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 3,
+  "mask": "struct",
+  "signature": "be6470b630aec546b5ccc7d83aa163fe9ff7c515",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_StencilFunc": {
+  "address": "8226EAE8",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 3,
+  "mask": "struct",
+  "signature": "88a0010074dfaf077ecef075aff9ab14e5a88652",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_StencilMask": {
+  "address": "8226ECA0",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 2,
+  "mask": "struct",
+  "signature": "ab64e570aa2fa766dcb3c923bcda0845c78061f1",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_StencilPass": {
+  "address": "8226EB88",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 3,
+  "mask": "struct",
+  "signature": "cd9b647407c4a9e2a0ce1a40b5d8f1bf98577947",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_StencilRef": {
+  "address": "8226EC80",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 2,
+  "mask": "struct",
+  "signature": "5f4ecb99e5ec213928486bd059b28140fc1f6143",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_StencilWriteMask": {
+  "address": "8226ECC0",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 2,
+  "mask": "struct",
+  "signature": "60b55e04a6e01c296e57080f567cb1d926e4ed33",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_StencilZFail": {
+  "address": "8226EB58",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 3,
+  "mask": "struct",
+  "signature": "322d553837371c123c6d40e954f9bd0f3d248453",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_TessellationMode": {
+  "address": "8226FA38",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 3,
+  "mask": "struct",
+  "signature": "fab681fdef0126d4edaf246a17224a94e70d46a0",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_TwoSidedStencilMode": {
+  "address": "8226EAB8",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 3,
+  "mask": "struct",
+  "signature": "d91130ae4feab4ab70b37d4f7acc5cd2285272f6",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_ViewportEnable": {
+  "address": "8226F598",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 3,
+  "mask": "struct",
+  "signature": "8a0a985f8c8328e7bc71941b1f9241b5f6a33677",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_Wrap0": {
+  "address": "8226F458",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 3,
+  "mask": "struct",
+  "signature": "9a218bc5de6a53ad6f93cee56817aeecd41d9419",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_Wrap1": {
+  "address": "8226F468",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 3,
+  "mask": "struct",
+  "signature": "c49f53ff70619025edc6b11af28dafcf2d82e90a",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_Wrap10": {
+  "address": "8226F4F8",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 3,
+  "mask": "struct",
+  "signature": "f1d56f70c58d59bb2edbc2d7845c72fc86f67dd4",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_Wrap11": {
+  "address": "8226F508",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 3,
+  "mask": "struct",
+  "signature": "3f4db71329c2dcfc499e7791474c8a281ca61a1c",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_Wrap12": {
+  "address": "8226F518",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 3,
+  "mask": "struct",
+  "signature": "07ca4f119294fb4583cacd0447164d0cb700b117",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_Wrap13": {
+  "address": "8226F528",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 3,
+  "mask": "struct",
+  "signature": "2680d4b8636567a298900488a4500cade9fcf5b4",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_Wrap14": {
+  "address": "8226F538",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 3,
+  "mask": "struct",
+  "signature": "ee7b7d6a38fb98c11e8f9a4f0da2459b7ca00843",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_Wrap15": {
+  "address": "8226F548",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 3,
+  "mask": "struct",
+  "signature": "942ef3162fb3f07986a6e5d6502215076ae33292",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_Wrap2": {
+  "address": "8226F478",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 3,
+  "mask": "struct",
+  "signature": "920ef377cd726cea45e620b0b31ee1bef27fc950",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_Wrap3": {
+  "address": "8226F488",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 3,
+  "mask": "struct",
+  "signature": "50150897ca05bebc1d8802f81bae31c9a9e45051",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_Wrap4": {
+  "address": "8226F498",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 3,
+  "mask": "struct",
+  "signature": "10fcadb2c001d5e309dab75e0d86067a65e23806",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_Wrap5": {
+  "address": "8226F4A8",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 3,
+  "mask": "struct",
+  "signature": "1a70d0728086f7caf094286ca40e4d6d33f00a7b",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_Wrap6": {
+  "address": "8226F4B8",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 3,
+  "mask": "struct",
+  "signature": "150c5ccdc51ec9c9f088f44dfa570d08c7416200",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_Wrap7": {
+  "address": "8226F4C8",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 3,
+  "mask": "struct",
+  "signature": "920e6dc834cd5bb81a7ebd15300c754fa05012b3",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_Wrap8": {
+  "address": "8226F4D8",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 3,
+  "mask": "struct",
+  "signature": "142f347ea4653ab03bb3babf0c3d8592fa1028a4",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_Wrap9": {
+  "address": "8226F4E8",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 3,
+  "mask": "struct",
+  "signature": "d17d4913fd9f5d38b3e0a2b720769d63a0105300",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_ZEnable": {
+  "address": "8226E9E0",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 2,
+  "mask": "struct",
+  "signature": "e248c9c6c75c7c26d14db1c92ef1f9d59deab191",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_ZFunc": {
+  "address": "8226EA40",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 3,
+  "mask": "struct",
+  "signature": "470e52f6bed192e9043e42fce2fc7b25a69bc0bc",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetRenderState_ZWriteEnable": {
+  "address": "8226EA08",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 3,
+  "mask": "struct",
+  "signature": "cbf093178cb0f25e2d05dd543373e9b65ce3aa67",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetSamplerState_AddressU": {
+  "address": "822704E8",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 5,
+  "mask": "struct",
+  "signature": "c88cac4e600408bea2933c2e2368269a3fd7848b",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetSamplerState_AddressV": {
+  "address": "82270538",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 5,
+  "mask": "struct",
+  "signature": "301e600bbf23b93de032ed93d5153734649d5d6a",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetSamplerState_AddressW": {
+  "address": "82270588",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 5,
+  "mask": "struct",
+  "signature": "d404f98b56a4269272980f856a9bafd0ad9d2fa8",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetSamplerState_AnisotropyBias": {
+  "address": "82270258",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 17,
+  "mask": "struct",
+  "signature": "524788e300187dad0ba90faef3a16eda4ed1610c",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetSamplerState_BorderColor": {
+  "address": "82270490",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 7,
+  "mask": "struct",
+  "signature": "b76767f78c16b4856a48aef6d86e3c2ef2374e06",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetSamplerState_HGradientExpBias": {
+  "address": "82270638",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 6,
+  "mask": "struct",
+  "signature": "357beb7a7e9c71b19b7bc1199106632a3a03057f",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetSamplerState_MagFilter": {
+  "address": "8226FFC0",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 13,
+  "mask": "struct",
+  "signature": "eddf3f142074f372c2a852a0fa6024aaaca68028",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetSamplerState_MagFilterZ": {
+  "address": "82270080",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 4,
+  "mask": "struct",
+  "signature": "790e581a9e8528e032bc3af324960eef049aadeb",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetSamplerState_MaxAnisotropy": {
+  "address": "822701E8",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 3,
+  "mask": "struct",
+  "signature": "cbf4aa0fd8833254875e333917959e9b8e2069f3",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetSamplerState_MaxMipLevel": {
+  "address": "822703B0",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 3,
+  "mask": "struct",
+  "signature": "6c6fd2173269469da319ec1d9b525e7c81e16eb0",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetSamplerState_MinFilter": {
+  "address": "8226FE30",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 13,
+  "mask": "struct",
+  "signature": "89ce9b4bcd37c8934be907393445cfb97274b37b",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetSamplerState_MinFilterZ": {
+  "address": "8226FEF0",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 4,
+  "mask": "struct",
+  "signature": "d60649fcd220f701883ce05eba73401b0528f1c7",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetSamplerState_MinMipLevel": {
+  "address": "82270430",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 3,
+  "mask": "struct",
+  "signature": "2ac082ce6c1913d601c19d16b49a5a8dc372add2",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetSamplerState_MipFilter": {
+  "address": "822700D0",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 5,
+  "mask": "struct",
+  "signature": "c36c21363f875bd533356f3c59fa18b09671197f",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetSamplerState_MipMapLodBias": {
+  "address": "82270300",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 16,
+  "mask": "struct",
+  "signature": "3ce2083f9b213a8f729b666ba88a9d1dc5c2848f",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetSamplerState_PointBorderEnable": {
+  "address": "82270748",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 6,
+  "mask": "struct",
+  "signature": "51bbcc32010549e929d55ebe4e3a426290700980",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetSamplerState_SeparateZFilterEnable": {
+  "address": "82270170",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 4,
+  "mask": "struct",
+  "signature": "43270006ff4a887e0c01701a4ce5e27db949137f",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetSamplerState_TrilinearThreshold": {
+  "address": "822705E0",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 5,
+  "mask": "struct",
+  "signature": "11f4218927a78060041c4e246dacb9cfa2c3612a",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetSamplerState_VGradientExpBias": {
+  "address": "82270690",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 5,
+  "mask": "struct",
+  "signature": "7062592b613659c575a108dd13b0a5aa409a59f3",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_GetSamplerState_WhiteBorderColorW": {
+  "address": "822706E8",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 5,
+  "mask": "struct",
+  "signature": "da3e6d8b75af54a499d996c0ec8863383d61b297",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_InsertCallback": {
+  "address": "82278548",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 23,
+  "mask": "struct",
+  "signature": "93c2834d1b5c80e5ace00a7225d75f3b223afd73",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_IsFencePending": {
+  "address": "822784A0",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 30,
+  "mask": "struct",
+  "signature": "488845356bcf2e9ff9c392eeba8fb7e5fe628f3b",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_Present": {
+  "address": "82286438",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 82,
+  "mask": "struct",
+  "signature": "e10d3e6a981fa01eaaf4b3f0a9ae5cbafceadc97",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_Release": {
+  "address": "8227E320",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 21,
+  "mask": "struct",
+  "signature": "774d927151874911c4b3268cc430b3db772d4aee",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_ReleaseThreadOwnership": {
+  "address": "8227E438",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 4,
+  "mask": "struct",
+  "signature": "169eee35fa7ca7019cc47c53ac9015a38092d877",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_Resolve": {
+  "address": "8228D3C0",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 869,
+  "mask": "struct",
+  "signature": "eda341ad36fc7c9d951c61c17e2f3b0198f55ce7",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetDepthStencilSurface": {
+  "address": "82270F20",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 182,
+  "mask": "struct",
+  "signature": "16dc0658174ef7af718dc7c78eff2139e7143a31",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetIndices": {
+  "address": "82270AE8",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 36,
+  "mask": "struct",
+  "signature": "7622db20478ad76421224569e0258a0daaae1e5b",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetPixelShader": {
+  "address": "82261408",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 111,
+  "mask": "struct",
+  "signature": "7e78232cbb69cb42de145d421a5a3e331b61a557",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetPixelShaderConstantB": {
+  "address": "82260EE0",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 23,
+  "mask": "struct",
+  "signature": "e1e80c0fe99e1bdefb88fbe3e854af50df4ee756",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_AlphaBlendEnable": {
+  "address": "8226E2F0",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 32,
+  "mask": "struct",
+  "signature": "8de6569d5b688e9a0ef97f54bef5c8486d4cc1be",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_AlphaFunc": {
+  "address": "8226E780",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 7,
+  "mask": "struct",
+  "signature": "19a2330140d27e2e4e5be9a7c710c2914653ba04",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_AlphaRef": {
+  "address": "8226E718",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 13,
+  "mask": "struct",
+  "signature": "9af3b9a77eb98d4a14075234eaa572e21a6fcc26",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_AlphaTestEnable": {
+  "address": "8226E240",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 9,
+  "mask": "struct",
+  "signature": "09e44b0e869e23a87b65bce9a8833808ff14f4e5",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_AlphaToMaskEnable": {
+  "address": "8226FAD8",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 7,
+  "mask": "struct",
+  "signature": "ebf7a052fe87a8ac2685254baecc93d2f496e200",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_AlphaToMaskOffsets": {
+  "address": "8226FB08",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 7,
+  "mask": "struct",
+  "signature": "714ee81e7801fbdc7326386f22d9fa51f11bb44c",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_BlendFactor": {
+  "address": "8226E7B0",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 39,
+  "mask": "struct",
+  "signature": "75e3dc504ff96a2a0a102bcfbdffe65b954e0a24",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_BlendOp": {
+  "address": "8226E380",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 31,
+  "mask": "struct",
+  "signature": "aafa2cd1529487f3c0cadb1c29d002186a4be9f7",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_BlendOpAlpha": {
+  "address": "8226E530",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 23,
+  "mask": "struct",
+  "signature": "7ce53e9d9ba7d632fc706592e33b7ef5e1aaa621",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_Buffer2Frames": {
+  "address": "8226E978",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 8,
+  "mask": "struct",
+  "signature": "e6ddcf927a0fa2b4ae293b75d9f01f198ea70004",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_CCWStencilFail": {
+  "address": "8226EBC8",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 9,
+  "mask": "struct",
+  "signature": "0b44fe52b9ab8df79f746140bae02bebd36bf3b4",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_CCWStencilFunc": {
+  "address": "8226EB98",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 7,
+  "mask": "struct",
+  "signature": "2b8445d272139cf45b6ce1873a62f371a27e288b",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_CCWStencilMask": {
+  "address": "8226ECE8",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 5,
+  "mask": "struct",
+  "signature": "dd0d4a01409bdba13775bd0ca23ed2196cc0d826",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_CCWStencilPass": {
+  "address": "8226EC38",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 7,
+  "mask": "struct",
+  "signature": "ebcf2216a009e0b0b11725947190369963fe0917",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_CCWStencilRef": {
+  "address": "8226ECC8",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 5,
+  "mask": "struct",
+  "signature": "4ca77802cc806b97ce9145eb1833892aa5848cda",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_CCWStencilWriteMask": {
+  "address": "8226ED08",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 5,
+  "mask": "struct",
+  "signature": "8673b075271559d1d4d61edc3e4688a40b7eb989",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_CCWStencilZFail": {
+  "address": "8226EC00",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 9,
+  "mask": "struct",
+  "signature": "7608f33ec655034e53b8686ffaab83b8aade787f",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_ClipPlaneEnable": {
+  "address": "8226ED28",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 16,
+  "mask": "struct",
+  "signature": "587380c2c77746a926ee8dbb4e71cbde7c8bde35",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_ColorWriteEnable": {
+  "address": "8226EF58",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 14,
+  "mask": "struct",
+  "signature": "f5c9e8ecc7a82b1a4c411ca5bc097a3a3a1a5620",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_ColorWriteEnable1": {
+  "address": "8226EF98",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 14,
+  "mask": "struct",
+  "signature": "c6910885b80e6efad5f8c8e26e09eb2496d03d2e",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_ColorWriteEnable2": {
+  "address": "8226EFD8",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 14,
+  "mask": "struct",
+  "signature": "0e984bc396e54f62e0b6c98c9c87bf5c63a05a97",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_ColorWriteEnable3": {
+  "address": "8226F018",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 14,
+  "mask": "struct",
+  "signature": "09b121bab54ae1a8f919a6388f714bf406844973",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_CullMode": {
+  "address": "8226E1E0",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 7,
+  "mask": "struct",
+  "signature": "b19541e8169a471f2b7c5aba372dfd213c73ac25",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_DepthBias": {
+  "address": "8226EE58",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 39,
+  "mask": "struct",
+  "signature": "76ab1ef7c885f8c923b7dad53f8d4f9ca3ab0fe7",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_DestBlend": {
+  "address": "8226E4A0",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 31,
+  "mask": "struct",
+  "signature": "40108270744bce6257eae0158f98ba7b61183f0c",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_DestBlendAlpha": {
+  "address": "8226E610",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 23,
+  "mask": "struct",
+  "signature": "bdcfa9006a28a8330b076a144c24c09491d42690",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_DiscardBand_X": {
+  "address": "8226FBA0",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 7,
+  "mask": "struct",
+  "signature": "eb1f07c562c8a651b552cd85ab603e52e2856188",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_DiscardBand_Y": {
+  "address": "8226FBC8",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 9,
+  "mask": "struct",
+  "signature": "bc0fd2e57620769045c1f174ec6d4c002fbd355a",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_FillMode": {
+  "address": "8226E210",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 7,
+  "mask": "struct",
+  "signature": "ee31782725353af9a5a021f9753f99acbe7bb662",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_GuardBand_X": {
+  "address": "8226FB40",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 9,
+  "mask": "struct",
+  "signature": "9ab9574871f369b7370e7af6256ac76771218bf0",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_GuardBand_Y": {
+  "address": "8226FB70",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 9,
+  "mask": "struct",
+  "signature": "d824a397442a40e9d17377c525c7b622211363ba",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_HalfPixelOffset": {
+  "address": "8226FA48",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 9,
+  "mask": "struct",
+  "signature": "e063003ce7818b5dce35a5f7677038fe2cb9a8a4",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_HiStencilEnable": {
+  "address": "8226FC90",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 7,
+  "mask": "struct",
+  "signature": "7940a389df408f63ecf599e88dc829ba7c81fbbe",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_HiStencilFunc": {
+  "address": "8226FCF0",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 7,
+  "mask": "struct",
+  "signature": "5a466557fd2b6bf640feb2231db93e39cb2646fb",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_HiStencilRef": {
+  "address": "8226FD20",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 5,
+  "mask": "struct",
+  "signature": "8c63e7b0cb9ba3292e4e52f26bb62ccc162bfe13",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_HiStencilWriteEnable": {
+  "address": "8226FCC0",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 7,
+  "mask": "struct",
+  "signature": "2413c8e845ace48da7d004f967dd64227b9c7c14",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_HiZEnable": {
+  "address": "8226FBF8",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 7,
+  "mask": "struct",
+  "signature": "6d4fa2011b7357c56a1773a941dd29ee4e37ad0e",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_HiZWriteEnable": {
+  "address": "8226FC28",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 21,
+  "mask": "struct",
+  "signature": "dae7420fed9ccb83856b22724e4ae2e06d839f45",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_HighPrecisionBlendEnable": {
+  "address": "8226F6E0",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 41,
+  "mask": "struct",
+  "signature": "871108ff84c774f208f1ee5db8d33a5d24db7cef",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_HighPrecisionBlendEnable1": {
+  "address": "8226F790",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 41,
+  "mask": "struct",
+  "signature": "1e85912068a990151ec5f148346b46bc4a8a816f",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_HighPrecisionBlendEnable2": {
+  "address": "8226F840",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 41,
+  "mask": "struct",
+  "signature": "d782d6caf86e1dac062eb94045fede59dfff53df",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_HighPrecisionBlendEnable3": {
+  "address": "8226F8F0",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 41,
+  "mask": "struct",
+  "signature": "c2348cdf836ff91a3931772e1c2605a47e033813",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_LastPixel": {
+  "address": "8226E8D0",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 9,
+  "mask": "struct",
+  "signature": "801882f5bd11f68d9b149526d1c5d907d1aa1c30",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_LineWidth": {
+  "address": "8226E908",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 16,
+  "mask": "struct",
+  "signature": "399005d66e45ef0dbea9355ce40e482276c2302c",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_MaxTessellationLevel": {
+  "address": "8226F9D8",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 9,
+  "mask": "struct",
+  "signature": "f97e3c0ba31975534bc68c3cf2215cad86586ef7",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_MinTessellationLevel": {
+  "address": "8226F9A0",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 9,
+  "mask": "struct",
+  "signature": "4f5ef5d8ac20c9215aa68f9b78f41aa159424c1d",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_MultiSampleAntiAlias": {
+  "address": "8226EF08",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 7,
+  "mask": "struct",
+  "signature": "7db3e1c7c312eecd4c94dd16812fb9430265e97c",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_MultiSampleMask": {
+  "address": "8226EF38",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 6,
+  "mask": "struct",
+  "signature": "01b5344bdd2e6274e82755636ccd1008d5e6daaa",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_PointSize": {
+  "address": "8226F068",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 19,
+  "mask": "struct",
+  "signature": "4149c762321a0d38b9c18bf51781951edddd41db",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_PointSizeMax": {
+  "address": "8226F120",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 17,
+  "mask": "struct",
+  "signature": "42e22cb018cc9fd4def152ca9c3206fdf84e444b",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_PointSizeMin": {
+  "address": "8226F0C8",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 17,
+  "mask": "struct",
+  "signature": "40f43240bf326d69296c9e18555e7475bb0264ae",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_PointSpriteEnable": {
+  "address": "8226F058",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 2,
+  "mask": "struct",
+  "signature": "2cf36da55f257bed14ff09dcac165a43658259b9",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_PresentImmediateThreshold": {
+  "address": "8226FD50",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 4,
+  "mask": "struct",
+  "signature": "975e7909c3c7636fccc916f534765f741ef57ab4",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_PresentInterval": {
+  "address": "8226FD40",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 2,
+  "mask": "struct",
+  "signature": "b54080dc1a4d36793a73f1e96c0bc5890c429d80",
+  "unique": false,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_PrimitiveResetEnable": {
+  "address": "8226FA80",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 7,
+  "mask": "struct",
+  "signature": "af465fe1dac7d0d9e42bef87ba4901183284207a",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_PrimitiveResetIndex": {
+  "address": "8226FAB0",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 7,
+  "mask": "struct",
+  "signature": "3a56f372e32de7786ef90a76cf0b486975574a7e",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_ScissorTestEnable": {
+  "address": "8226ED78",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 4,
+  "mask": "struct",
+  "signature": "d8e52a7f6eed3f8f2dac15b0325d6ae947dbb872",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_SeparateAlphaBlendEnable": {
+  "address": "8226E680",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 33,
+  "mask": "struct",
+  "signature": "f869bfa090db1349bcb15c0b56d61fe2e75ad71a",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_SlopeScaleDepthBias": {
+  "address": "8226ED90",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 42,
+  "mask": "struct",
+  "signature": "3e7377d37fced26bb1c641401beaaaa4eaf07ea3",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_SrcBlend": {
+  "address": "8226E410",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 31,
+  "mask": "struct",
+  "signature": "69f26e246a1de3b123ce2a0af37ff1f208f0e392",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_SrcBlendAlpha": {
+  "address": "8226E5A0",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 23,
+  "mask": "struct",
+  "signature": "c1e6448890490b1e1d84e51bc3f4bf596ad717f6",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_StencilEnable": {
+  "address": "8226EA50",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 14,
+  "mask": "struct",
+  "signature": "92a2da0ee78c92ad1cedd75b8db66f809ef5ac60",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_StencilFail": {
+  "address": "8226EAF8",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 9,
+  "mask": "struct",
+  "signature": "ce064a47e2a52fc47043c722351e552b82dfddd4",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_StencilFunc": {
+  "address": "8226EAC8",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 7,
+  "mask": "struct",
+  "signature": "cde2d0ba4bb77edf25c760c6bb370999f15b369a",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_StencilMask": {
+  "address": "8226EC88",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 5,
+  "mask": "struct",
+  "signature": "7d7ebfac8c5914769d0fe8bc7281cb654a44a476",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_StencilPass": {
+  "address": "8226EB68",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 7,
+  "mask": "struct",
+  "signature": "a46deec1a7f460c09eb8de96aded60710c9daa69",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_StencilRef": {
+  "address": "8226EC68",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 5,
+  "mask": "struct",
+  "signature": "323771494a349f49b0c5200799a7493686a2f1b7",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_StencilWriteMask": {
+  "address": "8226ECA8",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 5,
+  "mask": "struct",
+  "signature": "0fcde526308da23f74cb8b7b342a3c204995bba2",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_StencilZFail": {
+  "address": "8226EB30",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 9,
+  "mask": "struct",
+  "signature": "ff25891e9b1626365df50a175cd43928f34efec6",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_TessellationMode": {
+  "address": "8226FA10",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 9,
+  "mask": "struct",
+  "signature": "c46bdeaf0211a1dd939957c32010f1f68dc9d2e0",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_TwoSidedStencilMode": {
+  "address": "8226EA90",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 9,
+  "mask": "struct",
+  "signature": "603a1a28c54a1a94f59e07cdf4d68d2f27b5ccb5",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_ViewportEnable": {
+  "address": "8226F558",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 16,
+  "mask": "struct",
+  "signature": "d313f86806ebe067479ddd94eb761b5ac887d807",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_Wrap0": {
+  "address": "8226F1F8",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 8,
+  "mask": "struct",
+  "signature": "a4c347cb8f183097d19d91676c7644b03d385f44",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_Wrap1": {
+  "address": "8226F218",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 9,
+  "mask": "struct",
+  "signature": "d687bd6a8466a1e964a6cd0ffb1e267befd8b394",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_Wrap10": {
+  "address": "8226F370",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 9,
+  "mask": "struct",
+  "signature": "db9ebc54153478eea81686631a26f07881c13a69",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_Wrap11": {
+  "address": "8226F398",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 9,
+  "mask": "struct",
+  "signature": "ca46935ae855bb72f7d24604c830a8344c2f513c",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_Wrap12": {
+  "address": "8226F3C0",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 9,
+  "mask": "struct",
+  "signature": "51d302e727dd55edd9bf49f69031c28943fb611e",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_Wrap13": {
+  "address": "8226F3E8",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 9,
+  "mask": "struct",
+  "signature": "6698893368ce55023226e35ffa9d759bce3267eb",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_Wrap14": {
+  "address": "8226F410",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 9,
+  "mask": "struct",
+  "signature": "f43d7f67cca2f6e51ac369581d5e5e240dd497d2",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_Wrap15": {
+  "address": "8226F438",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 7,
+  "mask": "struct",
+  "signature": "3086d66030d73a305b7293abf81207b4b81d1bef",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_Wrap2": {
+  "address": "8226F240",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 9,
+  "mask": "struct",
+  "signature": "df1e37a50b22118c60d8568cf8044d1e47f66ab1",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_Wrap3": {
+  "address": "8226F268",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 9,
+  "mask": "struct",
+  "signature": "a9564f03848f7e968090ed2e6bc88a0eaed7fd5c",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_Wrap4": {
+  "address": "8226F290",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 9,
+  "mask": "struct",
+  "signature": "857a84e21c6c68cf5d1b2d292c43acc9a86f7386",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_Wrap5": {
+  "address": "8226F2B8",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 9,
+  "mask": "struct",
+  "signature": "3086e31ba6820c624be83410326bd612f3742b59",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_Wrap6": {
+  "address": "8226F2E0",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 9,
+  "mask": "struct",
+  "signature": "14d2f1c218bc9a704d9bc65a219f40ac357bec0d",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_Wrap7": {
+  "address": "8226F308",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 7,
+  "mask": "struct",
+  "signature": "1765f7d8ed2aa341f04fc734603a60e8fe5a47f3",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_Wrap8": {
+  "address": "8226F328",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 8,
+  "mask": "struct",
+  "signature": "c64c2d583cac37bb648c12b59d3c51997f67b550",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_Wrap9": {
+  "address": "8226F348",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 9,
+  "mask": "struct",
+  "signature": "9fa84ac126a6ed7373889de2403cc00a980058a6",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_ZEnable": {
+  "address": "8226E9A8",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 14,
+  "mask": "struct",
+  "signature": "ceebe18b9d5d19facefc7d7005ae88bafcd3468b",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_ZFunc": {
+  "address": "8226EA18",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 9,
+  "mask": "struct",
+  "signature": "8c6c4b796a60d94ed0812cf2a8453b60d3451852",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderState_ZWriteEnable": {
+  "address": "8226E9E8",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 7,
+  "mask": "struct",
+  "signature": "60374d49b16c79cd26a7fe65485b3ce312a9596a",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRenderTarget": {
+  "address": "82270BB8",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 217,
+  "mask": "struct",
+  "signature": "c40ca7ce8b7bdbdcbd6a4c7f9b77f657fdeb7918",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetRingBufferParameters": {
+  "address": "822786B8",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 266,
+  "mask": "struct",
+  "signature": "bbe05c4c1dc7586de6c4463fec6a08f81def8515",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetSamplerState_AddressU": {
+  "address": "822704B0",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 14,
+  "mask": "struct",
+  "signature": "4c1840b219fb3358420c865d96a10cdd0c5b55bf",
+  "unique": false,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetSamplerState_AddressV": {
+  "address": "82270500",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 14,
+  "mask": "struct",
+  "signature": "32a21481aa314051f4e8f44e785fdddfd64b8d67",
+  "unique": false,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetSamplerState_AddressW": {
+  "address": "82270550",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 14,
+  "mask": "struct",
+  "signature": "711854887c8e7a2a404209fd6d6560c31a2fbef1",
+  "unique": false,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetSamplerState_AnisotropyBias": {
+  "address": "822701F8",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 24,
+  "mask": "struct",
+  "signature": "3e2d73c05f7e8e4fc3f6647dd2118cefdf22c98c",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetSamplerState_BorderColor": {
+  "address": "82270440",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 19,
+  "mask": "struct",
+  "signature": "ff3a39b9bbb7cea89dd91a269fd5b59092106f90",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetSamplerState_HGradientExpBias": {
+  "address": "822705F8",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 15,
+  "mask": "struct",
+  "signature": "6badf6b7088b1363be74a2c01299c7eb2c517dfb",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetSamplerState_MagFilter": {
+  "address": "8226FF00",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 48,
+  "mask": "struct",
+  "signature": "4bec578b6551bd03a09c2981680a9fd5b9456c90",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetSamplerState_MagFilterZ": {
+  "address": "8226FFF8",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 33,
+  "mask": "struct",
+  "signature": "93e26f0ec05872e333e6ff542debd99b7ebcb8a1",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetSamplerState_MaxAnisotropy": {
+  "address": "82270180",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 26,
+  "mask": "struct",
+  "signature": "382c490dae7f1d96403525bdaaa8a52f5689515d",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetSamplerState_MaxMipLevel": {
+  "address": "82270340",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 27,
+  "mask": "struct",
+  "signature": "918c0a8f25eba9fef451776f23f1e935fcc80853",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetSamplerState_MinFilter": {
+  "address": "8226FD70",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 48,
+  "mask": "struct",
+  "signature": "3fb842a48ff41b2643f8d7aa95ccc49495a24751",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetSamplerState_MinFilterZ": {
+  "address": "8226FE68",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 34,
+  "mask": "struct",
+  "signature": "f5bb42307f3fce394e39ff814c87dfb8deac5162",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetSamplerState_MinMipLevel": {
+  "address": "822703C0",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 27,
+  "mask": "struct",
+  "signature": "76a164475981ec8c791c858f25d341b1879bf3bf",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetSamplerState_MipFilter": {
+  "address": "82270090",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 15,
+  "mask": "struct",
+  "signature": "6daf73dd1fcd12fe410639d3ad3e1a0450f7d1ea",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetSamplerState_MipMapLodBias": {
+  "address": "822702A0",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 24,
+  "mask": "struct",
+  "signature": "d090cf33fd6227c1e6ff81111e9cd468df8a1934",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetSamplerState_PointBorderEnable": {
+  "address": "82270700",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 17,
+  "mask": "struct",
+  "signature": "3f4220c7cf5bee7d08a3543ccdbf7f9d619991e6",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetSamplerState_SeparateZFilterEnable": {
+  "address": "822700E8",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 34,
+  "mask": "struct",
+  "signature": "fa94ae757b4ab0bfb7e7b85418fac68200199327",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetSamplerState_TrilinearThreshold": {
+  "address": "822705A0",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 15,
+  "mask": "struct",
+  "signature": "8b70cb80fb4fd687b4f8429f9bac4a0f77489ef9",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetSamplerState_VGradientExpBias": {
+  "address": "82270650",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 15,
+  "mask": "struct",
+  "signature": "e4e8ac2c6d759d8d9925ecf5d976c5d17f80dceb",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetSamplerState_WhiteBorderColorW": {
+  "address": "822706A8",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 15,
+  "mask": "struct",
+  "signature": "c502b96daaee32634c7d504184b6242a651b3c9e",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetScissorRect": {
+  "address": "82270760",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 63,
+  "mask": "struct",
+  "signature": "6d00b84577b53af270aee0941bb38b8441993b13",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetScreenExtentQueryMode": {
+  "address": "82280D90",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 28,
+  "mask": "struct",
+  "signature": "d579056aca9a70af682f94b0de1094fc7a36b82d",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetStreamSource": {
+  "address": "82270940",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 71,
+  "mask": "struct",
+  "signature": "a083e7e7a1c145070f0114b3361fc29c3df37832",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetTexture": {
+  "address": "8227DDB0",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 95,
+  "mask": "struct",
+  "signature": "156c7d611d3d0f7c28b5421c03998b0a4af8acc2",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetVertexDeclaration": {
+  "address": "82261AC0",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 5,
+  "mask": "struct",
+  "signature": "94e0865ca2347e5ce829b77afa43447a9d305cf1",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetVertexShader": {
+  "address": "82261868",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 115,
+  "mask": "struct",
+  "signature": "31cf531ef99a1f63e04dafcd629f601b19e61939",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_SetVertexShaderConstantB": {
+  "address": "82260E80",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 23,
+  "mask": "struct",
+  "signature": "e05a2f5a16a4ad5e20f1650b14002f431453e4f4",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DDevice_Swap": {
+  "address": "82285E68",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 369,
+  "mask": "struct",
+  "signature": "f5deb088f9d994ab77edb78eceb312e363b310eb",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DIndexBuffer_Lock": {
+  "address": "8226CC38",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 18,
+  "mask": "struct",
+  "signature": "61f0acaf9a363ae0d47002ea25021527aa8207c1",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DResource_AddRef": {
+  "address": "8226C788",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 29,
+  "mask": "struct",
+  "signature": "504a173f9b1d5163b8a66cdbf1dc6ea056094dde",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DResource_Destroy": {
+  "address": "8226C148",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 116,
+  "mask": "struct",
+  "signature": "3d05947878b93b322e01686f82f13a0a5a342185",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DResource_GetDevice": {
+  "address": "8226C880",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 10,
+  "mask": "struct",
+  "signature": "8948ef03f0fe8d79b7f7f6becf841fcf2ff95103",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DResource_GetType": {
+  "address": "8226C8A8",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 35,
+  "mask": "struct",
+  "signature": "d460e1e26eb613ecfca05f08436148e7b2222e3a",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DResource_Release": {
+  "address": "8226C800",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 32,
+  "mask": "struct",
+  "signature": "c8ec37def627fd472d4c5fba2fc67872eda29ecb",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DSurface_GetDesc": {
+  "address": "8227DCF8",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 17,
+  "mask": "struct",
+  "signature": "25a9ebd559013fb58d18d6a250f2014fb43e4486",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DSurface_LockRect": {
+  "address": "8227DC88",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 8,
+  "mask": "struct",
+  "signature": "44bb3f2519523a5fb0b303875957f85d728b0556",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DSurface_UnlockRect": {
+  "address": "8227DD60",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 6,
+  "mask": "struct",
+  "signature": "801638211c325087977f4ec43b4da0dca6769661",
+  "unique": false,
+  "xdk": "2.0.6274"
+ },
+ "D3DTexture_GetSurfaceLevel": {
+  "address": "8227D5E8",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 46,
+  "mask": "struct",
+  "signature": "2dc78044ca6fcedecc0ea2945f107bdecb267e0b",
+  "unique": false,
+  "xdk": "2.0.6274"
+ },
+ "D3DVertexBuffer_Lock": {
+  "address": "8226C9F0",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 20,
+  "mask": "struct",
+  "signature": "1f4bb5fea10da594a1376a05939884ce3e18ce36",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DVertexBuffer_Unlock": {
+  "address": "8226CAF0",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 4,
+  "mask": "struct",
+  "signature": "c25af7550429f1e1f817672eb142beba4d347af9",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3DVolume_LockBox": {
+  "address": "8227DD40",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 7,
+  "mask": "struct",
+  "signature": "1321404cdd88523cf2d3d6944270b0b00da1ee9e",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3D_AlignTextureDimensions": {
+  "address": "8227B780",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 72,
+  "mask": "struct",
+  "signature": "94cc6d725125ba90acdb7a93cb8dbb0e506e82ff",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3D_BlockSizeOfGpuFormat": {
+  "address": "8227B578",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 38,
+  "mask": "struct",
+  "signature": "61b570ddbd71c29b5a16f8db1a3b1a2cf0f860ab",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3D_CBlocker_Check": {
+  "address": "8227E198",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 53,
+  "mask": "struct",
+  "signature": "f48d1af60350f9af4cac789e29dd4b2d09512930",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3D_CDevice_BeginRingBig": {
+  "address": "82276930",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 26,
+  "mask": "struct",
+  "signature": "0338f07bfd26756ed1f8a7af6e4284a648944221",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3D_CDevice_BlockOnFence": {
+  "address": "82277F88",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 53,
+  "mask": "struct",
+  "signature": "c954e61c16bdac0483c971e11d73f1ce7d1f7486",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3D_CDevice_KickOff": {
+  "address": "82277C88",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 63,
+  "mask": "struct",
+  "signature": "63b555e8e31e9e4b82ae4aec499fd905faf8ce62",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3D_CDevice_KickOffSegment": {
+  "address": "82277948",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 97,
+  "mask": "struct",
+  "signature": "aa1c5217120943536ae75d9f239ebe371be2dab7",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3D_CDevice_Uninitialize": {
+  "address": "8227F6D0",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 79,
+  "mask": "struct",
+  "signature": "51cd694cfe25e2b89d591ea20159795b7270b972",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3D_FindTextureSize": {
+  "address": "8227B8A0",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 220,
+  "mask": "struct",
+  "signature": "b2d5061ed0c98fe74805a78bb90cb27a090fd727",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3D_Get2DSurfaceDesc": {
+  "address": "8227C400",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 64,
+  "mask": "struct",
+  "signature": "344a4d05dde58cc062604c891855b978b4caf8fa",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3D_Get3DSurfaceDesc": {
+  "address": "8227C500",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 64,
+  "mask": "struct",
+  "signature": "b915290ce574e1c181025cf24462986c3cd90b79",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3D_GetLevelLayout": {
+  "address": "8227C038",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 241,
+  "mask": "struct",
+  "signature": "c09435da2f3ba51bbab6db72b990e824e22c1973",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3D_GetMaxMipLevels": {
+  "address": "8227B6A8",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 33,
+  "mask": "struct",
+  "signature": "beaff9e9d28eacc7f3a49488dbec5ed6538b1244",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3D_GetMipTailLevelOffsetCoords": {
+  "address": "8227BEA0",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 86,
+  "mask": "struct",
+  "signature": "dd8d579fa2a5d356995a4634a0518ffdf539f96a",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3D_GetTextureDimensions": {
+  "address": "8227BD68",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 38,
+  "mask": "struct",
+  "signature": "79b000cbe75af8aa6400f971fdfc6e144467d3d0",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3D_Lock2DSurface": {
+  "address": "8227CB38",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 35,
+  "mask": "struct",
+  "signature": "f4295ee8b886ab26767091ec5357584b8255d694",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3D_Lock3DSurface": {
+  "address": "8227CBC8",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 42,
+  "mask": "struct",
+  "signature": "caf18ae14f06cc8d29ac70f96c4ea163ca3a7f2c",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3D_LockResource": {
+  "address": "8226C318",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 140,
+  "mask": "struct",
+  "signature": "717b6fefc107afc1fb364e4985f5a7b83fc7b090",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3D_LockSurface": {
+  "address": "8227CA70",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 49,
+  "mask": "struct",
+  "signature": "803e9f7d30d21582c38877feb266b2360fe96c07",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3D_RingBufferDeviceAllocate": {
+  "address": "82276E30",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 129,
+  "mask": "struct",
+  "signature": "c0b1c19b6ce0248cda74dfce8450c26e19b05086",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3D_SetSurfaceClip": {
+  "address": "8226DC50",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 184,
+  "mask": "struct",
+  "signature": "f14499dd8e0dda43c84539bbdbf29361125be832",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3D_SetTextureHeader": {
+  "address": "8227CC70",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 195,
+  "mask": "struct",
+  "signature": "b6f5863f8d7be438530c97320bfaa1e89b0e6146",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3D_SetViewport": {
+  "address": "8226DF68",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 153,
+  "mask": "struct",
+  "signature": "62f34b94e31a5d31155bb6cdba6fa805db54d8c0",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3D_SynchronizeToPresentationInterval": {
+  "address": "82285948",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 106,
+  "mask": "struct",
+  "signature": "4816b36b90138152df0de9c69330733d3da40146",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "D3D_UnlockResource": {
+  "address": "8226C548",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 73,
+  "mask": "struct",
+  "signature": "4dbc6f1f71389269cf36d90ba80bbb529011b5ef",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "Direct3D_CreateDevice": {
+  "address": "8227E270",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 38,
+  "mask": "struct",
+  "signature": "ec3ff07bc4717dc894347519018284117ea637b5",
+  "unique": true,
+  "xdk": "2.0.6274"
+ },
+ "XGRegisterVertexShader": {
+  "address": "82261640",
+  "game": "N+ (N_PLUS-NX, JediSolar1; title update 0)",
+  "instructions": 62,
+  "mask": "struct",
+  "signature": "afe03010634880735de03ed53c8c72f4c7e28e3e",
+  "unique": true,
+  "xdk": "2.0.6274"
+ }
+}

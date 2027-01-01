@@ -27,7 +27,10 @@
 #include "codegen/nv50_ir_target_nvc0.h"
 #include "codegen/nv50_ir_lowering_gm107.h"
 
+#include <algorithm>
 #include <limits>
+
+extern "C" unsigned nv50_ir_get_banjo_flags2();  // renut-ultimate patch 19's off switch (nv50_ir_peephole.cpp)
 
 namespace nv50_ir {
 
@@ -74,6 +77,135 @@ GM107LegalizeSSA::handleLOAD(Instruction *i)
       return;
 
    i->op = OP_MOV;
+}
+
+// pgr4-nx patch 1 (packed half precision): dk_h2op's PACK, two f32 into a pair of halves. The packs that take a bound
+// 2D gather's components 0 and 1 (and 2 and 3), when they are all its results' uses, make the gather a TLD4S.F16
+// (tex.f16): it writes those pairs itself, no conversion. The others become HMUL2 (a * (1, 0)) and HFMA2
+// (b * (0, 1) + that); finite values (an infinity times 0 is a NaN in the other lane).
+// renut-ultimate patch 19 (2026-12-18, the user: "yeah write the uam patch", for MAKO's packed-half taps): a bound 2D sample
+// (TEXS: textureLod / texture) and a bound 2D texel load (TLDS: texelFetch) the same way: TEXS.F16 and TLDS.F16 write
+// components 0 1 into their first register and 2 3 into their second, as halves (Ryujinx's TexsF16 / TldsF16: opcodes
+// 1101000 and 1101001, bit 59 clear; InstEmitTexture.cs EmitTexs). Off with UAM_BANJO_FLAGS2 bit 2 (nv50_ir_get_banjo_flags2).
+static int
+h2TexComponent(const TexInstruction *tex, const Value *v)
+{
+   for (int c = 0, k = 0; c < 4; ++c) {
+      if (!(tex->tex.mask & (1 << c)))
+         continue;
+      if (tex->getDef(k) == v)
+         return c;
+      ++k;
+   }
+   return -1;
+}
+
+static bool
+h2GatherCanF16(const TexInstruction *tex)
+{
+   if (tex->tex.f16 || tex->tex.rIndirectSrc >= 0 || tex->tex.sIndirectSrc >= 0 || tex->tex.derivAll ||
+       tex->tex.target.isShadow() || (tex->tex.target != TEX_TARGET_2D && tex->tex.target != TEX_TARGET_RECT))
+      return false;
+   switch (tex->op) {
+   case OP_TXG:
+      return tex->tex.useOffsets <= 1;
+   // patch 19: the short forms' 2D variants (RegAlloc's isScalarTexGM107: TEXS.2D, .LZ and .LL without offsets; TLDS.2D
+   // .LZ / .LL, with or without AOFFI); the target and its sources as the f32 form's
+   case OP_TEX:
+   case OP_TXL:
+      return !tex->tex.useOffsets && !(nv50_ir_get_banjo_flags2() & 2u);
+   case OP_TXF:
+      return tex->tex.useOffsets <= 1 && !(nv50_ir_get_banjo_flags2() & 2u);
+   default:
+      return false;
+   }
+}
+
+void
+GM107LegalizeSSA::handleH2Packs(Function *fn)
+{
+   std::vector<Instruction *> packs;
+   for (IteratorRef it = fn->cfg.iteratorCFG(); !it->end(); it->next()) {
+      BasicBlock *bb = BasicBlock::get(reinterpret_cast<Graph::Node *>(it->get()));
+      for (Instruction *i = bb->getEntry(); i; i = i->next)
+         if (i->op == OP_H2 && (i->subOp & NV50_IR_SUBOP_H2_PACK))
+            packs.push_back(i);
+   }
+   if (packs.empty())
+      return;
+
+   // The gathers, in the order of their first pack (no pointer order: the same code every time).
+   std::vector<TexInstruction *> texs;
+   for (Instruction *p : packs) {
+      Instruction *d = p->getSrc(0)->getInsn();
+      TexInstruction *tex = d ? d->asTex() : NULL;
+      if (tex && h2GatherCanF16(tex) && std::find(texs.begin(), texs.end(), tex) == texs.end())
+         texs.push_back(tex);
+   }
+   for (TexInstruction *tex : texs) {
+      Instruction *pair[2] = { NULL, NULL };
+      bool ok = true;
+      for (Instruction *p : packs) {
+         if (!p || p->getSrc(0)->getInsn() != tex)
+            continue;
+         const int cx = h2TexComponent(tex, p->getSrc(0));
+         const int cy = h2TexComponent(tex, p->getSrc(1));
+         if (cx < 0 || (cx & 1) || cy != cx + 1 || pair[cx >> 1]) {
+            ok = false;
+            break;
+         }
+         pair[cx >> 1] = p;
+      }
+      for (int d = 0; ok && tex->defExists(d); ++d) {
+         for (Value::UseIterator u = tex->getDef(d)->uses.begin(); u != tex->getDef(d)->uses.end(); ++u) {
+            const Instruction *ui = (*u)->getInsn();
+            if (ui != pair[0] && ui != pair[1])
+               ok = false;
+         }
+      }
+      if (!ok || (!pair[0] && !pair[1]))
+         continue;
+      Value *def[2];
+      for (int k = 0; k < 2; ++k) {
+         def[k] = NULL;
+         if (pair[k]) {
+            def[k] = pair[k]->getDef(0);
+            pair[k]->setDef(0, NULL);
+            *std::find(packs.begin(), packs.end(), pair[k]) = NULL;
+            delete_Instruction(prog, pair[k]);
+         }
+      }
+      if (!def[0])
+         def[0] = bld.getSSA();  // TLD4S (and TEXS / TLDS, patch 19) writes its first pair anyway
+      for (int d = 3; d >= 0; --d)
+         if (tex->defExists(d))
+            tex->setDef(d, NULL);
+      tex->setDef(0, def[0]);
+      if (def[1])
+         tex->setDef(1, def[1]);
+      tex->tex.mask = def[1] ? 0xf : 0x3;
+      tex->tex.f16 = true;
+   }
+
+   for (Instruction *p : packs) {
+      if (!p)
+         continue;
+      bld.setPosition(p, false);
+      Instruction *lo = bld.mkOp2(OP_H2, TYPE_U32, bld.getSSA(), p->getSrc(0), bld.loadImm(NULL, 0x00003c00u));
+      lo->subOp = 1 | (1 << 2);  // HMUL2, a an f32 broadcast: (a, 0)
+      p->subOp = 2 | (1 << 2);   // HFMA2, a an f32 broadcast, b and c pairs: (b * 0 + a, b * 1 + 0)
+      p->setSrc(0, p->getSrc(1));
+      p->setSrc(1, bld.loadImm(NULL, 0x3c000000u));
+      p->setSrc(2, lo->getDef(0));
+   }
+}
+
+bool
+GM107LegalizeSSA::visit(Function *fn)
+{
+   bld.setProgram(fn->getProgram());
+   handleH2Packs(fn);
+   return true;
 }
 
 bool
