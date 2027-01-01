@@ -14,6 +14,84 @@ project(usf4 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+# banjo-nx (from peggle2-nx, 2026-10-13): devkitA64 GCC 16.1 -mearly-ra=all miscompiles AArch64 NEON tbl (vperm).
+option(BANJO_SWITCH_EARLY_RA "Leave GCC's AArch64 early register allocation pass on (Switch; miscompiles)" OFF)
+if(REXGLUE_PLATFORM_SWITCH AND NOT BANJO_SWITCH_EARLY_RA)
+    add_compile_options(-mearly-ra=none)
+    add_link_options(-mearly-ra=none)
+endif()
+option(BANJO_SWITCH_OUTLINE_ATOMICS "Switch: GCC's out-of-line atomic helpers (OFF writes them inline)" OFF)
+if(REXGLUE_PLATFORM_SWITCH AND NOT BANJO_SWITCH_OUTLINE_ATOMICS)
+    add_compile_options(-mno-outline-atomics)
+endif()
+
+# renut_nx_ultimate_base Switch CPU compile-time optimizations (ON by default in the base):
+#   - REX_FPCR_ONE_MODE + REX_FPCR_SET_AT_START: keeps host FPCR flush mode on (eliminates 8,700 msr fpcr switches
+#     and unlocks AArch64 fast float loads / REX_RO_TINY in usf4_pch.h and diet_ops.h; InitHost sets it at thread start).
+#   - REX_VMX_FAST_ESTIMATES + REX_VMX_FUSED_MADD + REX_RSQRT_ONE_STEP: AArch64 NEON hardware estimates & 1-step rsqrt.
+#   - REX_NX_SNAN_PASS: float copies keep sNaN bits like Xenon (no QuietSingleBits compare/select).
+#   - REX_CARD_VIEWS_ONLY + REX_CARD_DIRECT + REX_CARD_BIT_TEST + REX_CARD_STRAIGHT + REX_QUIET_CARDS: fast store cards.
+#   - REX_INDIRECT_SHARED: 2048-word fast indirect target table + shared slow path (RexSiteAnchor / rex_targets).
+#   - REX_TEXT_ALL_QUIET: quiet assembly text loops.
+if(REXGLUE_PLATFORM_SWITCH)
+    option(BLUR_FPCR_ONE_MODE "All guest float code in flush mode (no FPCR switches)" ON)
+    option(RENUT_FPCR_SET_AT_START "One flush mode: set at thread start only" ON)
+    option(SASRT_VMX_FAST_ESTIMATES "VMX estimates as AArch64 NEON instructions" ON)
+    option(SASRT_VMX_FUSED_MADD "VMX vmaddfp/vnmsubfp as single fused multiply-add" ON)
+    option(RENUT_RSQRT_ONE_STEP "Switch: vrsqrtefp with one Newton step" ON)
+    option(RENUT_SNAN_PASS "Float copies keep sNaN bits like Xenon" ON)
+    option(BLUR_CARD_VIEWS_ONLY "Store cards only for Renut views" ON)
+    option(RENUT_CARD_DIRECT "Store cards: direct test, no card runs" ON)
+    option(RENUT_CARD_BIT_TEST "Store cards: address sign bit test" ON)
+    option(RENUT_CARD_STRAIGHT "Store cards: straight card lookup" ON)
+    option(RENUT_QUIET_CARDS "Switch: quiet assembly card mark" ON)
+    option(RENUT_INDIRECT_SHARED "Switch: shared indirect call slow path + 2048-word cache" ON)
+    option(RENUT_QUIET_TEXT "Switch: quiet assembly text loops" ON)
+    option(USF4_INDIRECT_CENSUS_SWITCH "Temporary Switch indirect-call census" OFF)
+    if(USF4_INDIRECT_CENSUS_SWITCH)
+        add_compile_definitions(USF4_INDIRECT_CENSUS_SWITCH)
+    endif()
+    if(BLUR_FPCR_ONE_MODE)
+        add_compile_definitions(REX_FPCR_ONE_MODE)
+    endif()
+    if(RENUT_FPCR_SET_AT_START)
+        add_compile_definitions(REX_FPCR_SET_AT_START)
+    endif()
+    if(SASRT_VMX_FAST_ESTIMATES)
+        add_compile_definitions(REX_VMX_FAST_ESTIMATES)
+    endif()
+    if(SASRT_VMX_FUSED_MADD)
+        add_compile_definitions(REX_VMX_FUSED_MADD)
+    endif()
+    if(RENUT_RSQRT_ONE_STEP)
+        add_compile_definitions(REX_RSQRT_ONE_STEP)
+    endif()
+    if(RENUT_SNAN_PASS)
+        add_compile_definitions(REX_NX_SNAN_PASS)
+    endif()
+    if(BLUR_CARD_VIEWS_ONLY)
+        add_compile_definitions(REX_CARD_VIEWS_ONLY)
+    endif()
+    if(RENUT_CARD_DIRECT)
+        add_compile_definitions(REX_CARD_DIRECT)
+    endif()
+    if(RENUT_CARD_BIT_TEST)
+        add_compile_definitions(REX_CARD_BIT_TEST)
+    endif()
+    if(RENUT_CARD_STRAIGHT)
+        add_compile_definitions(REX_CARD_STRAIGHT)
+    endif()
+    if(RENUT_QUIET_CARDS)
+        add_compile_definitions(REX_QUIET_CARDS)
+    endif()
+    if(RENUT_INDIRECT_SHARED)
+        add_compile_definitions(REX_INDIRECT_SHARED)
+    endif()
+    if(RENUT_QUIET_TEXT)
+        add_compile_definitions(REX_TEXT_ALL_QUIET)
+    endif()
+endif()
+
 # The SDK is built from source in this repository unless another tree is given.
 set(REXSDK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../sdk" CACHE PATH "Path to the ReXGlue SDK source tree")
 
@@ -80,6 +158,7 @@ set(USF4_SOURCES
     src/me/sa2_render_mode.cpp
     # Switchable enhancements (sa2-nx docs/enhancements.md): masters sa2_cpu_enhancements / sa2_noncpu_enhancements.
     src/cpu/sa2_enhancements.cpp
+    src/cpu/usf4_indirect_census.cpp
     src/cpu/sa2_gpu_boost.cpp
     # Bridge symbols for renut_nx_ultimate_base (4ed568fb) on USF4.
     src/usf4_ultimate_bridge.cpp
@@ -167,6 +246,8 @@ add_dependencies(usf4 sa2_edram_shaders)
 target_include_directories(usf4 PRIVATE
     "${SA2_GENERATED_SHADER_DIR}"
     src
+    generated
+    generated/default
     src/me
     src/me/native
     src/me/native/shaders
@@ -180,6 +261,19 @@ target_sources(usf4 PRIVATE
     "${REXSDK_DIR}/src/graphics/register_file.cpp"
     "${REXSDK_DIR}/src/graphics/format/ucode.cpp"
     "${REXSDK_DIR}/src/graphics/pipeline/shader/interpreter.cpp")
+if(REXGLUE_PLATFORM_SWITCH)
+    target_sources(usf4 PRIVATE src/profiler/cpu_profiler_switch.cpp)
+endif()
+target_sources(usf4 PRIVATE src/usf4_native_math.cpp)
+if(REXGLUE_PLATFORM_SWITCH AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/generated/hot/banjo_hot_bulk_0.inc")
+    set(USF4_HOT_SHARDS)
+    foreach(_k RANGE 0 11)
+        list(APPEND USF4_HOT_SHARDS "src/cpu/banjo_hot_shard_${_k}.cpp")
+    endforeach()
+    target_sources(usf4 PRIVATE ${USF4_HOT_SHARDS})
+    set_source_files_properties(${USF4_HOT_SHARDS} PROPERTIES
+        COMPILE_OPTIONS "-O3;-ffp-contract=off;-fno-strict-aliasing")
+endif()
 
 # The renderer includes xxhash.h and renderdoc_app.h directly; when the SDK is built from source they are private to
 # its libraries.
@@ -224,6 +318,7 @@ if(REXGLUE_PLATFORM_SWITCH)
     # Link-time optimisation of the game code and the app (sa2-nx: nfsmw-nx / UnleashedRecomp-NX's set). The link
     # repeats -ffp-contract=off and -fno-strict-aliasing; xxHash without its aliasing-unsafe default under LTO.
     option(USF4_SWITCH_LTO "Link-time optimisation of the game code and the app (Switch)" ON)
+    option(USF4_SWITCH_SELECTIVE_LTO "Selective LTO on only the hottest USF4 TUs and native math (Switch, fast build)" ON)
     set(USF4_SWITCH_LTO_JOBS "4" CACHE STRING "Parallel LTRANS jobs of the Switch LTO link")
     target_compile_definitions(usf4 PRIVATE XXH_FORCE_MEMORY_ACCESS=0)
     if(USF4_SWITCH_LTO)
@@ -235,6 +330,25 @@ if(REXGLUE_PLATFORM_SWITCH)
         target_link_options(usf4 PRIVATE -flto=${USF4_SWITCH_LTO_JOBS} -flto-partition=balanced -fipa-pta
                             -ffp-contract=off -fno-strict-aliasing)
         message(STATUS "usf4: Switch LTO on (${USF4_SWITCH_LTO_JOBS} LTRANS jobs)")
+    elseif(USF4_SWITCH_SELECTIVE_LTO)
+        # Measured hottest Main XThread TUs + native NEON math helpers (banjo_profiler.log combat report):
+        # keeps link time fast while inlining Usf4NativeMath_*, __savegprlr_*/__restgprlr_*, and hot cross-TU calls.
+        set(USF4_SELECTIVE_LTO_SOURCES
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/usf4_native_math.cpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/usf4_native_copy.cpp"
+        )
+        foreach(_idx 2 6 7 10 16 17 20 22 27 28 31 37 43 44 45 50 52 54 56 57 62 69 74 76 80 88 92 93 95 96 97 100 101 103 104 106 112 114 115 117 119 121 123 124 127 131 132 135 138 139 141 143)
+            set(_recomp_src "${CMAKE_CURRENT_SOURCE_DIR}/generated/default/usf4_recomp.${_idx}.cpp")
+            if(EXISTS "${_recomp_src}")
+                list(APPEND USF4_SELECTIVE_LTO_SOURCES "${_recomp_src}")
+            endif()
+        endforeach()
+        set_property(SOURCE ${USF4_SELECTIVE_LTO_SOURCES} APPEND PROPERTY
+            COMPILE_OPTIONS -flto -fno-fat-lto-objects)
+        target_link_options(usf4 PRIVATE -flto=${USF4_SWITCH_LTO_JOBS} -flto-partition=balanced
+                            -ffp-contract=off -fno-strict-aliasing)
+        list(LENGTH USF4_SELECTIVE_LTO_SOURCES _num_lto_sources)
+        message(STATUS "usf4: Switch selective LTO on (${_num_lto_sources} hot TUs, ${USF4_SWITCH_LTO_JOBS} LTRANS jobs)")
     endif()
     # Line tables for the app's own code, so console crash and profile addresses map to source lines (addr2line on
     # the archived ELF); DWARF 4, as sa2-nx found DWARF 5 mixed up files under LTO. The game code stays without.
