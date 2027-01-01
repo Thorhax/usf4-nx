@@ -317,6 +317,8 @@ function(renut_gpu_setup TARGET)
         ${RENUT_GPU_DIR}/d3d/hooks/draw.cpp
         ${RENUT_GPU_DIR}/d3d/hooks/resource.cpp
         ${RENUT_GPU_DIR}/d3d/hooks/shader.cpp
+        # usf4-nx: state.cpp is compiled for its shared occlusion/diag helpers, while its N&B/Katamari
+        # BANJO_RENUT_HOOK table is disabled (#if 0) because those addresses collide with unrelated USF4 functions.
         ${RENUT_GPU_DIR}/d3d/hooks/state.cpp
         # Guest-side records, command buffers and callbacks.
         ${RENUT_GPU_DIR}/guest/callbacks.cpp

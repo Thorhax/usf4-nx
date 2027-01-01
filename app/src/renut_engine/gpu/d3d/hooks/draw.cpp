@@ -929,5 +929,5 @@ RENUT_QUICK_HOOK(D3DDevice_SetPixelShader_hook,
                    ::renut::gpu::ask_ahead::Shader(ctx.r4.u32);
                  return true;)
 }  // namespace banjo::renut_gpu
-BANJO_RENUT_UNHOOKED_HOOK(sub_824D4930, D3DDevice_SetVertexShader_hook);  // D3DDevice_SetVertexShader  // katamari-nx: N&B sub_821F90D8, signature 0.87 (next 0.75)
-BANJO_RENUT_UNHOOKED_HOOK(sub_824D4630, D3DDevice_SetPixelShader_hook);  // D3DDevice_SetPixelShader  // katamari-nx: N&B sub_821F58A8, signature 0.85 (next 0.73)
+BANJO_RENUT_HOOK(sub_821E5E50, D3DDevice_SetVertexShader_hook);  // usf4-nx: D3DDevice_SetVertexShader (verified in usf4_recomp.123.cpp:2151)
+BANJO_RENUT_HOOK(sub_821E5AA8, D3DDevice_SetPixelShader_hook);  // usf4-nx: D3DDevice_SetPixelShader (verified in usf4_recomp.125.cpp:2182)

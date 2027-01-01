@@ -48,13 +48,13 @@ inline bool PlaceDevices(std::vector<SeenDevice>& seen, const std::vector<Device
     changed = true;
   }
 
-  // ilomilo-nx (2026-11-25, the user's console: in ilomilo's multiplayer player 1's controller was "not signed in"
-  // and could not join, player 2's controller could start it): a device with a player number of its own (the Switch's,
-  // the number its lights show) is that player whenever it connected, not the next free one. By connection order a
-  // controller that connected or woke after another one was a later player than its number says, and only player 1
-  // (guest user 0) has the profile. Contested (the handheld and No1 are both player 1): the one that holds it keeps it,
-  // else the first listed. With nobody on player 1, the lowest-numbered device is player 1 (a lone No2 still plays as
-  // the profile). Any other device that holds a number one of these now takes is given the lowest free one below.
+  // ilomilo-nx (2026-11-25): a device with a player number of its own (the Switch's,
+  // the number its lights show) is that player whenever it connected, not the next free one.
+  // Devices sharing the same player_number (e.g. Switch Handheld and No1, both player 1)
+  // both receive ordinal = want and are merged onto that guest user by SlotAssignment +
+  // InputSystem, while No2 gets ordinal = 1 (J2), etc. With nobody on player 1, the
+  // lowest-numbered device is player 1 (a lone No2 still plays as the profile). Any other
+  // device that holds a number one of these now takes is given the lowest free one below.
   // renut-ultimate (port 290's hardening): only the numbers of the four guest users are placed. Ordinal N feeds guest
   // user N for N < 4 only (device_assignment.h), so a controller the Switch numbers No5-No8 is placed as before (the
   // lowest free ordinal), not at an ordinal no user reads while players 2-4 are free.
@@ -65,14 +65,6 @@ inline bool PlaceDevices(std::vector<SeenDevice>& seen, const std::vector<Device
       const uint32_t want = seen[i].info.player_number;
       if (seen[i].info.synthetic || want == DeviceInfo::kNoPlayerNumber || want >= kPlacedPlayers) continue;
       any_number = true;
-      bool loses = false;
-      for (size_t j = 0; j < count && !loses; j++) {
-        if (j == i || seen[j].info.synthetic || seen[j].info.player_number != want) continue;
-        const bool i_holds = !seen[i].fresh && seen[i].info.ordinal == want;
-        const bool j_holds = !seen[j].fresh && seen[j].info.ordinal == want;
-        loses = j_holds || (!i_holds && j < i);
-      }
-      if (loses) continue;
       seen[i].info.ordinal = want;
       seen[i].fresh = false;
       seen[i].placed = true;

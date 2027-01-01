@@ -100,8 +100,12 @@ class Usf4App : public rex::ReXApp {
   // Stage 4: with sa2_renderer_native = true the graphics system is the native Vulkan renderer (src/me), and the
   // emulated Xenos GPU plugin is not loaded (ReXApp only loads it when config.graphics is empty).
   void OnPreSetup(rex::RuntimeConfig& config) override {
+#if !SA2_RENUT_RENDERER
     // The intro video, while the game boots behind it (nothing has the window or the audio device yet).
+    // On Renut/deko3d, StartRenderer creates the dkSwapchain immediately on nwindowGetDefault() without waiting for
+    // RexSwitchReleaseOutput(), so framebufferCreate in thorhax_intro makes dkSwapchainCreate abort (2359-0001).
     thorhax::intro::Start();
+#endif
     config.input_factory = usf4::script_input::CreateInputSystem;
     sa2::enh::ApplyGpuBoost();
 #if SA2_RENUT_RENDERER
@@ -138,6 +142,10 @@ class Usf4App : public rex::ReXApp {
 
   // Test snapshots of the game image (usf4_snapshot_s), read from the presenter's guest output.
   void OnPostSetup() override {
+#if defined(__SWITCH__)
+    extern void StartSwitchCpuProfiler() __asm__("_ZN4usf422StartSwitchCpuProfilerEv");
+    StartSwitchCpuProfiler();
+#endif
     // Every 10 s: how often each active enhancement was used (a log shows they really ran).
     sa2::enh::StartReport();
     // Short video recordings of the game image (sa2_video_s; sa2-nx's recorder, lockstep with vblank_per_swap): raw

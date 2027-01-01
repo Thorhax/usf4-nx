@@ -1205,6 +1205,11 @@ RENUT_QUICK_HOOK(D3DDevice_SetDepthStencilSurface_hook, NoteSurfaceHeader(ctx.r4
 RENUT_QUICK_HOOK(D3D_SetSurfaceInfo_hook, setters::SetSurfaceInfo(d.id, d.base, ctx.r4.u32); return true;)
 }  // namespace banjo::renut_gpu
 
+// usf4-nx: disabled (same reason main v0.8.0 excluded hooks/state.cpp): these N&B/Katamari state-setter
+// addresses are not valid for USF4 XDK 2.0.21256 (230/242 missing from usf4_init.cpp) and sub_82223178
+// collides with an unrelated USF4 function called by sub_8217BAE0, crashing at guest 0x701D2D2C.
+// USF4's own setters write the D3DDevice directly.
+#if 0
 // Render states, by their index in N&B's table (off_82E506F0).
 BANJO_RENUT_HOOK(sub_8264C140, SetRenderStateHook<10>);  // D3DDevice_SetRenderState_ZEnable  // katamari-nx: N&B sub_82635740, render state 10 setter (state tables, this game index 10)
 BANJO_RENUT_HOOK(sub_821FB7B0, SetRenderStateHook<11>);  // D3DDevice_SetRenderState_ZFunc  // katamari-nx: N&B sub_821CB040, render state 11 setter (state tables, this game index 11)
@@ -1469,3 +1474,4 @@ BANJO_RENUT_HOOK(sub_8264D718, GetSamplerStateHook<16>);  // D3DDevice_GetSample
 BANJO_RENUT_HOOK(sub_8264D770, GetSamplerStateHook<17>);  // D3DDevice_GetSamplerState_VGradientExpBias  // katamari-nx: N&B sub_82636D70, sampler state 17 getter (state tables, this game index 17)
 BANJO_RENUT_HOOK(sub_8264D7C8, GetSamplerStateHook<18>);  // D3DDevice_GetSamplerState_WhiteBorderColorW  // katamari-nx: N&B sub_82636DC8, sampler state 18 getter (state tables, this game index 18)
 BANJO_RENUT_HOOK(sub_8264D828, GetSamplerStateHook<19>);  // D3DDevice_GetSamplerState_PointBorderEnable  // katamari-nx: N&B sub_82636E28, sampler state 19 getter (state tables, this game index 19)
+#endif  // usf4-nx: disabled N&B/Katamari state-setter hooks

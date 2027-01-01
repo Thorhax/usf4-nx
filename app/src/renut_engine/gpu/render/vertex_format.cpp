@@ -1139,8 +1139,9 @@ void ConvertVertices(const HostVertexElement *elements, u32 element_count, u32 h
     copy_only = false;
   }
   // pgr3-nx (2026-12-14, pgr3_packed_vertices)
-  if (all_words && same_layout && !copy_only && ConvertWordsOnePass(stream_elements, guest, guest_stride, vertex_count, endian, host))
+  if (all_words && same_layout && !copy_only && ConvertWordsOnePass(stream_elements, guest, guest_stride, vertex_count, endian, host)) {
     return;
+  }
   if (copy_only && same_layout) {
     // The host vertices are the guest vertices with their words swapped.
     // (Elements whose halves swap too take the chunked path below: a second

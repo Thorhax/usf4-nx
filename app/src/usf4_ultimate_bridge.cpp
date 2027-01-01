@@ -35,6 +35,7 @@ REXCVAR_DEFINE_BOOL(masseffect_native_set4_differences, true, "MASSEFFECT", "Set
 REXCVAR_DEFINE_BOOL(banjo_gpu_bool_spec, true, "Banjo", "Bool specialization");
 REXCVAR_DEFINE_BOOL(banjo_gpu_blend_skip, true, "Banjo", "Blend skip");
 REXCVAR_DEFINE_BOOL(banjo_gpu_tess_grid, true, "Banjo", "Tess grid");
+REXCVAR_DEFINE_BOOL(banjo_cpu_profiler, false, "Banjo", "Switch 500Hz CPU sampling profiler");
 
 namespace banjo {
 bool EnhancementActive(EnhancementGroup, bool default_value) { return default_value; }
@@ -52,6 +53,26 @@ std::string ThreadCpuUsage() { return {}; }
 }  // namespace profiler
 }  // namespace banjo
 
+#if defined(__SWITCH__)
+extern "C" {
+void RexSwitchAppThreadCreated(uint32_t handle) {
+  os::switch_cpu_profiler::RegisterThread(handle, "thread");
+}
+void RexSwitchAppThreadNamed(uint32_t handle, const char* name) {
+  os::switch_cpu_profiler::RegisterThread(handle, name);
+}
+void RexSwitchAppThreadClosed(uint32_t handle) {
+  os::switch_cpu_profiler::UnregisterThread(handle);
+}
+}  // extern "C"
+
+namespace usf4 {
+void StartSwitchCpuProfiler() {
+  os::switch_cpu_profiler::RegisterCurrentThread("main");
+  os::switch_cpu_profiler::Start(REXCVAR_GET(banjo_cpu_profiler));
+}
+}  // namespace usf4
+#else
 namespace os::switch_cpu_profiler {
 size_t CopyThreads(ThreadInfo*, size_t) { return 0; }
 uint32_t CurrentThreadHandle() { return 0; }
@@ -59,6 +80,7 @@ uint64_t CurrentThreadTicks() { return 0; }
 uint64_t ThreadTicksOfHandle(uint32_t) { return 0; }
 uint64_t TotalThreadTicks() { return 0; }
 }  // namespace os::switch_cpu_profiler
+#endif
 
 namespace renut::cast_sites {
 void Apply(bool) {}

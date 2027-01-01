@@ -65,10 +65,9 @@ using namespace renut::gpu;
 
 // N&B's XMemFree (0x822089F0), its own allocator (not D3D code): for the
 // memory of resources N&B's code allocated itself.
-// katamari-nx: Beautiful Katamari's XMemFree is sub_824CAB98 (the hardware-device init frees with
-// `lis r4,0xB1800000; li r3,0; bl` to it where N&B's calls sub_822089F0).
-// TODO(usf4): wire to USF4's XMemFree address once verified in game_root/Default.xex.
-inline void GameXMemFree(u32, u32) {}
+// usf4-nx: USF4's XMemFree is sub_8221AC98 (all 30 `lis r4, 0xB180` D3D free sites, including
+// 82201B54: `lis r4, 0xB180; li r3, 0; bl 8221AC98`, call it).
+REX_IMPORT(__imp__sub_8221AC98, GameXMemFree, void(u32, u32));
 // The kernel's physical memory, as XPhysicalAlloc / XPhysicalFree use it.
 REX_IMPORT(__imp__MmAllocatePhysicalMemoryEx, MmAllocatePhysicalMemoryEx,
            u32(u32, u32, u32, u32, u32, u32));

@@ -292,6 +292,18 @@ Entry* HostPathDevice::ResolvePath(const std::string_view path) {
         continue;
       }
 
+#if defined(__SWITCH__)
+      // On Switch's case-insensitive SD (FAT32/exFAT), a missing exact lookup
+      // in a plain-names-only writable folder (saves/utility) means the file
+      // does not exist yet. Falling through to ListFiles() scans and stats the
+      // entire save folder for every file created (O(N^2): USF4 creates 314
+      // files and stalls >60s on "saving content...").
+      if (plain_only) {
+        g_misses_in_dry.fetch_add(1, std::memory_order_relaxed);
+        return nullptr;
+      }
+#endif
+
       /*
        * Careful: the directory is not marked complete here even though it was just enumerated. This
        * path only adds the matching entry to children_, not the others, so children_ would still be

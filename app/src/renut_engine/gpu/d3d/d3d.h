@@ -218,7 +218,7 @@ static_assert(sizeof(ControlPacket) == 48);
 
 // Public D3DDevice (0x2B00 bytes in N&B's XDK) followed by the CDevice-private
 // tail of the 0x5E00-byte allocation Direct3D_CreateDevice makes.
-constexpr u32 kDeviceAllocSize = 0x5700;  // katamari-nx: 0x5E00->0x5700
+constexpr u32 kDeviceAllocSize = 0x6080;  // usf4: from main d3d.h
 constexpr u32 kDeviceAlignment = 0x80;
 
 struct Device {
@@ -291,32 +291,27 @@ static_assert(offsetof(Device, m_MaxAnisotropy) == 0x2A70);
 static_assert(offsetof(Device, m_ZFilter) == 0x2A8A);
 
 // CDevice-private fields Direct3D_CreateDevice initialises (byte offsets into
-// the allocation, from its decompilation at 0x82634990).
-constexpr u32 kDeviceOffsetCreationThreadId = 10888;  // GetCurrentThreadId()
-constexpr u32 kDeviceOffsetIsTitleProcess = 10892;    // KeGetCurrentProcessType() == 2
-constexpr u32 kDeviceOffsetBehaviorFlags = 22264;     // Direct3D_CreateDevice arg 4 (katamari-nx: 23980->22264)
+// the allocation, from USF4/SA2 XDK layout in main:d3d.h, verified against
+// sub_821F40A0 and sub_821F4560).
+constexpr u32 kDeviceOffsetCreationThreadId = 11016;  // GetCurrentThreadId()
+constexpr u32 kDeviceOffsetIsTitleProcess = 11020;    // KeGetCurrentProcessType() == 2
+constexpr u32 kDeviceOffsetBehaviorFlags = 24392;     // Direct3D_CreateDevice arg 4
 
 // Bound objects the Set* calls store in the CDevice-private area (guest VAs).
-// TU3's CDevice grew by 4 bytes from 0x2AC0 and by 8 from 0x2E30; the fields
-// from 0x3390 on are where they were.
-constexpr u32 kDeviceOffsetVertexDeclaration = 0x2E24;  // SetVertexDeclaration (katamari-nx: 0x2E30->0x2E24)
-constexpr u32 kDeviceOffsetIndexBuffer = 0x308C;        // SetIndices (katamari-nx: 0x309C->0x308C)
-constexpr u32 kDeviceOffsetRenderTargets = 0x3090;      // SetRenderTarget, [4] (katamari-nx: 0x30A0->0x3090)
-constexpr u32 kDeviceOffsetDepthStencil = 0x30A0;       // SetDepthStencilSurface (katamari-nx: 0x30B0->0x30A0)
-constexpr u32 kDeviceOffsetStreamSources = 0x30A4;      // SetStreamSource, [16] (katamari-nx: 0x30B4->0x30A4)
-constexpr u32 kDeviceOffsetStreamStrides = 0x30E8;      // SetStreamSource, u8[16], stride / 4 (katamari-nx: 0x30F8->0x30E8)
-constexpr u32 kDeviceOffsetTextures = 0x30F8;           // SetTexture, [kTextureFetchSlots] (katamari-nx: 0x3108->0x30F8)
-constexpr u32 kDeviceOffsetPixelShader = 0x318C;        // SetPixelShader (katamari-nx: 0x319C->0x318C)
-constexpr u32 kDeviceOffsetVertexShader = 0x3190;       // SetVertexShader (katamari-nx: 0x31A0->0x3190)
-// Port 1099 (smwos-nx, Enslaved-NX, 2026-12-26): layout values that were numbers in several files. A port to another XDK sets
-// them here, and the static_asserts below stop a build in which only some of them moved.
-// The vertex declaration inside the device (the one SetFVF builds; render/draw.h kDeviceOwnDeclarationBegin).
-constexpr u32 kDeviceOffsetOwnDeclaration = 0x2F98;  // (katamari-nx: 0x2FA8->0x2F98)
-// The private copies of the render states, with the vertex declaration's word among them (render/draw.h FieldOfOffset,
-// d3d_native.h kStateTagChunks).
-constexpr u32 kDeviceOffsetPrivateStates = 0x2DF8;     // (katamari-nx: 0x2E04->0x2DF8)
-constexpr u32 kDeviceOffsetPrivateStatesEnd = 0x2EF8;  // (katamari-nx: 0x2F08->0x2EF8)
-constexpr u32 kDeviceOffsetScissorRect = 0x317C;       // SetScissorRect's RECT (katamari-nx: 0x318C->0x317C)
+constexpr u32 kDeviceOffsetVertexDeclaration = 12240;  // SetVertexDeclaration (0x2FD0)
+constexpr u32 kDeviceOffsetIndexBuffer = 12812;        // SetIndices (0x320C)
+constexpr u32 kDeviceOffsetRenderTargets = 12816;      // SetRenderTarget, [4] (0x3210)
+constexpr u32 kDeviceOffsetDepthStencil = 12832;       // SetDepthStencilSurface (0x3220)
+constexpr u32 kDeviceOffsetStreamSources = 12836;      // SetStreamSource, [16] (0x3224)
+constexpr u32 kDeviceOffsetStreamStrides = 12904;      // SetStreamSource, u8[16], stride / 4 (0x3268; verified in sub_821F40A0)
+constexpr u32 kDeviceOffsetTextures = 12920;           // SetTexture, [kTextureFetchSlots] (0x3278)
+constexpr u32 kDeviceOffsetPixelShader = 13068;        // SetPixelShader (0x330C)
+constexpr u32 kDeviceOffsetVertexShader = 13072;       // SetVertexShader (0x3310; verified in sub_821F40A0)
+// Port 1099 (smwos-nx, Enslaved-NX, 2026-12-26): layout values that were numbers in several files.
+constexpr u32 kDeviceOffsetOwnDeclaration = 12568;     // (0x3118, IndexBuffer - 0xF4)
+constexpr u32 kDeviceOffsetPrivateStates = 12196;      // (0x2FA4, VertexDeclaration - 0x2C)
+constexpr u32 kDeviceOffsetPrivateStatesEnd = 12452;   // (0x30A4, VertexDeclaration + 0xD4)
+constexpr u32 kDeviceOffsetScissorRect = 13052;        // SetScissorRect's RECT (0x32FC)
 // Private words the render thread never reads: from the first 64-byte chunk past m_MiscPacket's words to the chunk that
 // holds the vertex declaration (backend/queued.cpp DeltaChunkRead, render/draw.cpp's census).
 constexpr u32 kDeviceUnreadBegin = 0x2A80, kDeviceUnreadEnd = kDeviceOffsetVertexDeclaration & ~63u;
@@ -333,9 +328,8 @@ static_assert(kDeviceOffsetIndexBuffer < kDeviceOffsetRenderTargets &&
 static_assert(kDeviceOffsetTextures + 4 * kTextureFetchSlots <= kDeviceOffsetScissorRect &&
               kDeviceOffsetScissorRect + 16 <= kDeviceOffsetPixelShader &&
               kDeviceOffsetPixelShader < kDeviceOffsetVertexShader);
-// renut-ultimate (2026-11-14, port 138; blur-nx's #55): CDevice's viewport floats (x, y, width, height), which D3D
-// clamps a clear to (katamari-nx: 0x3170->0x3160; blur-nx's XDK: 0x3218). A port at another XDK sets its own.
-constexpr u32 kDeviceOffsetViewport = 0x3160;
+// CDevice's viewport floats (x, y, width, height, min z, max z).
+constexpr u32 kDeviceOffsetViewport = 13024;           // (0x32E0, ScissorRect - 0x1C)
 static_assert(kDeviceOffsetViewport + 24 <= kDeviceOffsetScissorRect);  // port 1099 (with min and max z)
 // In m_TessellatorPacket, which holds registers 0x2280 on: VGT_HOS_CNTL
 // (tessellation mode in bits 0-1: 0 discrete, 1 continuous, 2 adaptive) and
@@ -343,31 +337,27 @@ static_assert(kDeviceOffsetViewport + 24 <= kDeviceOffsetScissorRect);  // port 
 constexpr u32 kDeviceOffsetTessellationControl = 0x2978;
 constexpr u32 kDeviceOffsetMaxTessellationLevel = 0x297C;
 constexpr u32 kDeviceOffsetMinTessellationLevel = 0x2980;
-// Tile predication mask of the draws that follow, ~0 for none
-// (D3DDevice_SetPredication 0x821C9240 and SetCommandBufferPredication).
-// Bits 2i and 2i+1 run the commands in tile i's pass of predicated tiling (Z
-// and render).
-constexpr u32 kDeviceOffsetPredication = 0x319C;  // katamari-nx: 0x31AC->0x319C
+// Tile predication mask of the draws that follow, ~0 for none.
+constexpr u32 kDeviceOffsetPredication = 13084;        // (0x331C)
 // D3DCommandBuffer being recorded (BeginCommandBuffer sets, End clears).
-constexpr u32 kDeviceOffsetCommandBuffer = 13492;  // katamari-nx: 13516->13492
+constexpr u32 kDeviceOffsetCommandBuffer = 13920;      // (0x3660)
 // The leading part of the device the draw, clear and resolve paths read (up
 // to and including kDeviceOffsetPredication); a copy of it stands in for the
 // device when a recorded command buffer is replayed.
-constexpr u32 kDeviceSnapshotSize = 0x31A0;  // katamari-nx: 0x31B0->0x31A0
+constexpr u32 kDeviceSnapshotSize = 13088;             // (0x3320)
 static_assert(kDeviceOffsetVertexShader + 4 <= kDeviceSnapshotSize);
 static_assert(kDeviceOffsetPredication + 4 <= kDeviceSnapshotSize);
 // m_pRing the inline end of BeginVertices / BeginIndexedVertices restores.
-constexpr u32 kDeviceOffsetVerticesRingEnd = 0x3474;  // katamari-nx: 0x3484->0x3474
-// Swap bookkeeping (D3DDevice_Swap 0x822554F8).
-constexpr u32 kDeviceOffsetSwapCount = 0x4098;  // katamari-nx: 0x40B0->0x4098
-// Port 1106 (guest/vblank.cpp): the vertical blank's callback and count (Katamari's handler sub_824E8750; 2.0.6132 0x4090 / 0x4094,
-// 2.0.8276 0x40A0 / 0x40A4).
-constexpr u32 kDeviceOffsetVBlankCallback = 0x4088;
-constexpr u32 kDeviceOffsetVBlankCount = 0x408C;
-constexpr u32 kDeviceOffsetFenceTag = 0x2A9C;         // current fence tag
-constexpr u32 kDeviceOffsetSwapFenceTag = 0x2AB0;     // fence tag at the last Swap
-constexpr u32 kDeviceOffsetPresentFenceTag = 0x3A44;  // fence tag of the last presented frame (katamari-nx: 0x3A5C->0x3A44)
-constexpr u32 kDeviceOffsetSwapFlags = 0x2ABD;
+constexpr u32 kDeviceOffsetVerticesRingEnd = 13844;    // (0x3614; verified in sub_821F4560)
+// Swap bookkeeping (D3DDevice_Swap).
+constexpr u32 kDeviceOffsetSwapCount = 16968;          // (0x4248)
+// Port 1106 (guest/vblank.cpp): the vertical blank's callback and count.
+constexpr u32 kDeviceOffsetVBlankCallback = 16952;     // (0x4238, SwapCount - 0x10)
+constexpr u32 kDeviceOffsetVBlankCount = 16956;        // (0x423C, SwapCount - 0x0C)
+constexpr u32 kDeviceOffsetFenceTag = 11036;           // current fence tag (0x2B1C)
+constexpr u32 kDeviceOffsetSwapFenceTag = 11056;       // fence tag at the last Swap (0x2B30)
+constexpr u32 kDeviceOffsetPresentFenceTag = 15344;    // fence tag of the last presented frame (0x3BF0)
+constexpr u32 kDeviceOffsetSwapFlags = 11069;          // (0x2B3D)
 constexpr u8 kSwapFlagPending = 0x10;
 
 constexpr u32 kMaxStreams = 16;
